@@ -1,0 +1,16 @@
+# Sitio para el Caddy de Ava (el mismo que sirve 0nexus.duckdns.org).
+# 1. Crea el subdominio DuckDNS `hilos-dmc` apuntando a la IP del VPS.
+# 2. Copia este fichero a deploy/caddy-optional/ del proyecto Ava y recrea Caddy:
+#      cp /srv/projects/hilos/caddy/hilos.caddy <ava>/deploy/caddy-optional/hilos.caddy
+#      docker compose -f docker-compose.prod.yml -f docker-compose.tls.yml up -d --force-recreate caddy
+# Caddy necesita extra_hosts: ["host.docker.internal:host-gateway"] (ya lo tiene por Nexus).
+
+hilos-dmc.duckdns.org {
+	encode gzip
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	reverse_proxy host.docker.internal:18090
+}

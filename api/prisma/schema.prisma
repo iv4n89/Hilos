@@ -1,0 +1,80 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Brand {
+  id          Int     @id @default(autoincrement())
+  code        String  @unique
+  name        String
+  description String?
+  /// false si la marca solo existe por carta de equivalencias (sin color propio)
+  hasHex      Boolean @default(true)
+  colors      Color[]
+}
+
+model Color {
+  id         Int     @id @default(autoincrement())
+  brandId    Int
+  brand      Brand   @relation(fields: [brandId], references: [id])
+  code       String
+  name       String?
+  /// Hex propio del fabricante; null si solo conocemos su equivalencia
+  hex        String?
+
+  equivalences Equivalence[] @relation("FromColor")
+  equivalentOf Equivalence[] @relation("DmcColor")
+  stock        InventoryItem[] @relation("StockDmc")
+
+  @@unique([brandId, code])
+}
+
+enum EquivalenceSource {
+  CHART
+  MANUAL
+}
+
+/// Equivalencia "oficial" (carta) de un color de otra marca a DMC.
+model Equivalence {
+  id         Int               @id @default(autoincrement())
+  colorId    Int
+  color      Color             @relation("FromColor", fields: [colorId], references: [id], onDelete: Cascade)
+  dmcColorId Int
+  dmcColor   Color             @relation("DmcColor", fields: [dmcColorId], references: [id], onDelete: Cascade)
+  source     EquivalenceSource @default(CHART)
+
+  @@unique([colorId, dmcColorId])
+  @@index([dmcColorId])
+}
+
+enum ConversionMethod {
+  NATIVE   // es DMC directamente
+  CHART    // carta de equivalencias
+  COMPUTED // color más cercano (CIEDE2000)
+  MANUAL   // elegido a mano
+}
+
+/// Madejas que tengo. Siempre cuelgan de un color DMC y guardan la referencia original.
+model InventoryItem {
+  id          Int              @id @default(autoincrement())
+  dmcColorId  Int
+  dmcColor    Color            @relation("StockDmc", fields: [dmcColorId], references: [id])
+  quantity    Int              @default(0)
+  originBrand String
+  originCode  String
+  originName  String?
+  originHex   String?
+  method      ConversionMethod
+  deltaE      Float?
+  notes       String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([dmcColorId, originBrand, originCode])
+  @@index([dmcColorId])
+}

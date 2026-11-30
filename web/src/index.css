@@ -1,0 +1,69 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-paper: #faf6f0;
+  --color-card: #ffffff;
+  --color-ink: #2b2420;
+  --color-muted: #7a6e66;
+  --color-line: #e8dfd4;
+  --color-accent: #b8452f;
+  --color-accent-soft: #f6e3dc;
+  --color-ok: #3f7d58;
+  --color-warn: #b7791f;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: #1b1715;
+    --color-card: #26201d;
+    --color-ink: #f2ebe3;
+    --color-muted: #a99c92;
+    --color-line: #3a322d;
+    --color-accent: #e07a5f;
+    --color-accent-soft: #3d2620;
+  }
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  color-scheme: light dark;
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Textura de tela Aida muy sutil */
+.aida {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--color-line) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--color-line) 55%, transparent) 1px, transparent 1px);
+  background-size: 12px 12px;
+}
+
+.swatch {
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.12),
+    inset 0 -6px 10px rgb(0 0 0 / 0.08);
+}
+
+.field {
+  @apply w-full rounded-lg border border-line bg-card px-3 py-2 text-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25;
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-accent text-white hover:brightness-110;
+}
+@utility btn-ghost {
+  @apply btn text-ink hover:bg-line/60;
+}
+@utility btn-outline {
+  @apply btn border border-line bg-card hover:border-accent;
+}
