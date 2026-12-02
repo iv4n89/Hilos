@@ -5,6 +5,14 @@ import { BrowserRouter } from 'react-router';
 import { ApiError } from './api';
 import App from './App';
 import './index.css';
+import { isNative } from './platform';
+
+if (isNative) {
+  // Botón atrás: navega hacia atrás y solo sale de la app en la pantalla inicial
+  import('@capacitor/app')
+    .then(({ App }) => App.addListener('backButton', ({ canGoBack }) => (canGoBack ? window.history.back() : App.exitApp())))
+    .catch(() => {});
+}
 
 const onError = (error: Error) => {
   if (error instanceof ApiError && error.status === 401) queryClient.setQueryData(['me'], null);

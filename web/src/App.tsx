@@ -19,7 +19,13 @@ export default function App() {
     queryFn: () => api.me().catch((e) => (e instanceof ApiError && e.status === 401 ? null : Promise.reject(e))),
     staleTime: Infinity,
   });
-  const logout = useMutation({ mutationFn: api.logout, onSuccess: () => qc.clear() });
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSuccess: () => {
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' });
+      qc.setQueryData(['me'], null);
+    },
+  });
 
   if (me.isLoading) return null;
   if (!me.data) return <LoginPage />;

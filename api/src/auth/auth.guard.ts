@@ -17,7 +17,9 @@ export class AuthGuard implements CanActivate {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
     if (isPublic) return true;
     const req = ctx.switchToHttp().getRequest<Request & { user?: unknown }>();
-    const token = req.cookies?.[SESSION_COOKIE];
+    const header = req.headers.authorization;
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+    const token = bearer ?? req.cookies?.[SESSION_COOKIE];
     if (!token) throw new UnauthorizedException();
     try {
       req.user = await this.jwt.verifyAsync(token);

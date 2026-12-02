@@ -53,6 +53,26 @@ Tests: `cd api && npm test` (CIEDE2000 con los datos de Sharma + conversiones so
 
 Stack completo en Docker: `cp .env.example .env` (con `WEB_BIND=127.0.0.1` y `COOKIE_SECURE=false`) y `docker compose up -d --build` → http://localhost:18090
 
+## App Android
+
+`web/` se empaqueta con [Capacitor](https://capacitorjs.com) (`web/android/`): es la misma app React dentro de un WebView,
+conectada a tu API del VPS. En el login aparece un campo **Servidor** (por defecto `https://hilos-dmc.duckdns.org`;
+se cambia con la variable de repositorio `HILOS_SERVER`). Debe ser `https`.
+
+- La API acepta el token como `Authorization: Bearer` además de la cookie, y permite CORS solo a los orígenes de
+  Capacitor (`CORS_ORIGINS`, por defecto `https://localhost,capacitor://localhost,http://localhost`).
+- El APK lo genera el workflow **Android APK** en cada push a `main` que toque `web/` (o a mano desde *Actions*):
+  descárgalo de los artefactos de la ejecución. Con un tag `v1.2.0` además se publica como Release.
+- **Firma**: sin secrets, el APK es *debug* y cada build lleva otra firma (para actualizar hay que desinstalar).
+  Para firmar siempre igual, crea un keystore y añade los secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`:
+  ```bash
+  keytool -genkeypair -keystore hilos.jks -alias hilos -keyalg RSA -keysize 4096 -validity 10000
+  base64 -w0 hilos.jks | gh secret set ANDROID_KEYSTORE_BASE64
+  ```
+- En local: `cd web && npm run build:android && npx cap open android` (requiere Android Studio).
+- Exportar CSV solo está en la versión web.
+
 ## Despliegue en el VPS con Nexus
 
 El repo ya está preparado como proyecto Nexus: `nexus.yml`, `deploy.sh` y `rollback.sh` en la raíz,

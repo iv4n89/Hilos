@@ -1,3 +1,5 @@
+import { apiBase, getToken, isNative, setToken } from './platform';
+
 export type Method = 'NATIVE' | 'CHART' | 'COMPUTED' | 'MANUAL';
 
 export interface Brand {
@@ -85,11 +87,22 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    credentials: 'same-origin',
-    ...init,
-    headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
-  });
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase()}${path}`, {
+      credentials: isNative ? 'omit' : 'same-origin',
+      ...init,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(0, isNative ? 'No se puede conectar con el servidor. Revisa la dirección y tu conexión.' : 'Sin conexión con el servidor');
+  }
+  if (res.status === 401 && isNative && token && !path.startsWith('/auth/login')) setToken(null);
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -103,8 +116,15 @@ const post = <T>(path: string, data?: unknown) => request<T>(path, { method: 'PO
 
 export const api = {
   me: () => request<{ username: string }>('/auth/me'),
-  login: (username: string, password: string) => post<{ username: string }>('/auth/login', { username, password }),
-  logout: () => post<void>('/auth/logout'),
+  login: async (username: string, password: string) => {
+    const r = await post<{ username: string; token: string }>('/auth/login', { username, password });
+    if (isNative) setToken(r.token);
+    return { username: r.username };
+  },
+  logout: async () => {
+    setToken(null);
+    if (!isNative) await post<void>('/auth/logout');
+  },
 
   brands: () => request<Brand[]>('/brands'),
   search: (brand: string, q: string, limit = 12) =>

@@ -10,6 +10,12 @@ async function bootstrap() {
   app.set('trust proxy', 2);
   app.setGlobalPrefix('api');
   app.use(cookieParser());
+  // Orígenes de la app nativa (Capacitor). Solo Bearer, sin cookies cross-site.
+  const origins = (process.env.CORS_ORIGINS ?? 'https://localhost,capacitor://localhost,http://localhost')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.enableCors({ origin: origins, credentials: false, allowedHeaders: ['Content-Type', 'Authorization'], maxAge: 86400 });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
   app.enableShutdownHooks();
   const port = Number(process.env.PORT ?? 3000);

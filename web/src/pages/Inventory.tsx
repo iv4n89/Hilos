@@ -4,6 +4,7 @@ import { api, type InventoryGroup, type InventoryItem } from '../api';
 import { AddThreadDialog } from '../components/AddThreadDialog';
 import { ColorSearch } from '../components/ColorSearch';
 import { useInventoryMutations } from '../hooks';
+import { isNative } from '../platform';
 import { Empty, ErrorText, MethodBadge, Modal, Stepper, Swatch } from '../components/ui';
 
 const FILTERS = [
@@ -34,9 +35,11 @@ export function InventoryPage() {
           )}
         </div>
         <div className="flex gap-2">
-          <a className="btn-outline" href="/api/inventory/export.csv" download>
-            Exportar CSV
-          </a>
+          {!isNative && (
+            <a className="btn-outline" href="/api/inventory/export.csv" download>
+              Exportar CSV
+            </a>
+          )}
           <button className="btn-primary" onClick={() => setAdding(true)}>
             + Añadir hilo
           </button>

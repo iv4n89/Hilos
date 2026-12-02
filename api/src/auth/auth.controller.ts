@@ -41,7 +41,8 @@ export class AuthController {
       maxAge: SESSION_DAYS * 24 * 3600 * 1000,
       path: '/',
     });
-    return { username: user };
+    // La app Android no comparte dominio con la API: usa el token como Bearer.
+    return { username: user, token };
   }
 
   @Public()
