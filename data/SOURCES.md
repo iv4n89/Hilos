@@ -1,6 +1,6 @@
 # Fuentes del catálogo de colores
 
-`build-catalog.mjs` normaliza estos ficheros en `api/prisma/data/catalog.json`.
+`build-catalog.mjs` normaliza estos ficheros en `web/src/core/catalog.json`.
 
 | Fichero | Contenido | Origen | Licencia |
 |---|---|---|---|
@@ -13,4 +13,4 @@ Los hex son aproximaciones en pantalla, no colorimetría del fabricante. Para us
 personal no hay problema; si algún día publicas la app, revisa las licencias
 GPL / sin licencia o sustituye esas fuentes.
 
-Para regenerar: `node data/build-catalog.mjs` y reinicia la API (el seed es idempotente).
+Para regenerar: `node data/build-catalog.mjs` y vuelve a compilar la app.

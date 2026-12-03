@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Normaliza las fuentes de data/sources en api/prisma/data/catalog.json.
+// Normaliza las fuentes de data/sources en web/src/core/catalog.json (empaquetado en la app).
 // Uso: node data/build-catalog.mjs
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (f) => join(here, 'sources', f);
-const out = join(here, '..', 'api', 'prisma', 'data', 'catalog.json');
+const out = join(here, '..', 'web', 'src', 'core', 'catalog.json');
 
 const json = (f) => JSON.parse(readFileSync(src(f), 'utf8'));
 const hex = (h) => '#' + h.replace('#', '').toUpperCase();

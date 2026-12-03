@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { api, type InventoryGroup, type InventoryItem } from '../api';
 import { AddThreadDialog } from '../components/AddThreadDialog';
 import { ColorSearch } from '../components/ColorSearch';
 import { useInventoryMutations } from '../hooks';
-import { isNative } from '../platform';
 import { Empty, ErrorText, MethodBadge, Modal, Stepper, Swatch } from '../components/ui';
 
 const FILTERS = [
@@ -35,11 +35,6 @@ export function InventoryPage() {
           )}
         </div>
         <div className="flex gap-2">
-          {!isNative && (
-            <a className="btn-outline" href="/api/inventory/export.csv" download>
-              Exportar CSV
-            </a>
-          )}
           <button className="btn-primary" onClick={() => setAdding(true)}>
             + Añadir hilo
           </button>
@@ -63,7 +58,7 @@ export function InventoryPage() {
           <Empty title="Nada coincide con la búsqueda" />
         ) : (
           <Empty title="Aún no tienes hilos registrados">
-            Añade tu primer hilo con <em>+ Añadir hilo</em>, o ve a la <a className="text-accent underline" href="/carta">carta DMC</a> y suma madejas con un toque.
+            Añade tu primer hilo con <em>+ Añadir hilo</em>, o ve a la <Link className="text-accent underline" to="/carta">carta DMC</Link> y suma madejas con un toque.
           </Empty>
         )
       ) : (

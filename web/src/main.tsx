@@ -1,8 +1,7 @@
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
-import { ApiError } from './api';
 import App from './App';
 import './index.css';
 import { isNative } from './platform';
@@ -14,16 +13,9 @@ if (isNative) {
     .catch(() => {});
 }
 
-const onError = (error: Error) => {
-  if (error instanceof ApiError && error.status === 401) queryClient.setQueryData(['me'], null);
-};
-
+// Todo es local: sin reintentos ni datos "caducados" que refrescar
 const queryClient = new QueryClient({
-  queryCache: new QueryCache({ onError }),
-  mutationCache: new MutationCache({ onError }),
-  defaultOptions: {
-    queries: { retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2, staleTime: 10_000 },
-  },
+  defaultOptions: { queries: { retry: false, staleTime: Infinity, networkMode: 'always' }, mutations: { networkMode: 'always' } },
 });
 
 createRoot(document.getElementById('root')!).render(

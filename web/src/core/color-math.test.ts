@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { deltaE2000, hexToLab, normalizeHex } from './color-math';
 
 describe('color-math', () => {

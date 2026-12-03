@@ -1,4 +1,4 @@
-import { deltaE2000, hexToLab, Lab, normalizeHex } from './color-math';
+import { deltaE2000, hexToLab, normalizeHex, type Lab } from './color-math';
 
 export type Method = 'NATIVE' | 'CHART' | 'COMPUTED' | 'MANUAL';
 
@@ -52,7 +52,11 @@ export const normCode = (code: string) => {
 };
 
 const round = (n: number) => Math.round(n * 100) / 100;
-export const strip = ({ lab: _lab, ...rest }: CatalogColor): PublicColor => rest;
+export const strip = (c: CatalogColor): PublicColor => {
+  const { lab, ...rest } = c;
+  void lab;
+  return rest;
+};
 
 /** Índice en memoria del catálogo: búsqueda, equivalencias y vecinos más cercanos. */
 export class CatalogIndex {

@@ -1,13 +1,11 @@
 project:
   id: hilos
   name: Hilos
-  description: Inventario de hilos de punto de cruz (DMC + conversor de marcas)
+  description: Inventario de hilos de punto de cruz (web estática; la app Android funciona sin servidor)
   workingDirectory: /srv/projects/hilos
 
 services:
   - web
-  - api
-  - db
 
 deployment:
   command: ./deploy.sh
@@ -16,7 +14,7 @@ rollback:
   command: ./rollback.sh
 
 health:
-  url: http://172.17.0.1:18090/api/health
+  url: http://172.17.0.1:18090/healthz
   timeoutSeconds: 5
 
 alerts:
