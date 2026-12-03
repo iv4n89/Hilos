@@ -6,7 +6,7 @@ describe('catálogo', () => {
 
   it('carga todas las marcas', () => {
     expect(index.colorsOf('dmc')).toHaveLength(489);
-    expect(index.brands.map((b) => b.code)).toEqual(['dmc', 'anchor', 'madeira', 'ariadna', 'cosmo', 'jpcoats']);
+    expect(index.brands.map((b) => b.code)).toEqual(['dmc', 'anchor', 'madeira', 'ariadna', 'cosmo', 'lucas', 'jpcoats']);
   });
 
   it('encuentra códigos sin ceros a la izquierda y alias DMC', () => {
@@ -30,6 +30,16 @@ describe('catálogo', () => {
     const m = index.convert(index.find('anchor', '403')!, 'madeira');
     expect(m.every((x) => x.color.brand === 'madeira')).toBe(true);
     expect(m.some((x) => x.color.code === '2400')).toBe(true);
+  });
+
+  it('Luca-S: carta exacta y aproximada', () => {
+    const exact = index.toDmc(index.find('lucas', '01')!);
+    expect(exact[0]).toMatchObject({ method: 'CHART', color: { code: '3713' } });
+    expect(exact[0].approx).toBeUndefined();
+    const black = index.toDmc(index.find('lucas', 'black')!);
+    expect(black[0]).toMatchObject({ method: 'CHART', approx: true, color: { code: '310' } });
+    const anchor = index.convert(index.find('lucas', '01')!, 'anchor');
+    expect(anchor[0].color.brand).toBe('anchor');
   });
 
   it('desde un color libre', () => {

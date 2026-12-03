@@ -5,6 +5,22 @@ import { ColorSearch } from './ColorSearch';
 import { ErrorText, MethodBadge, Modal, Stepper, Swatch } from './ui';
 
 const OTHER = '__other__';
+const LAST_BRAND = 'hilos.lastBrand';
+
+const readLastBrand = () => {
+  try {
+    return localStorage.getItem(LAST_BRAND) ?? 'dmc';
+  } catch {
+    return 'dmc';
+  }
+};
+const saveLastBrand = (b: string) => {
+  try {
+    localStorage.setItem(LAST_BRAND, b);
+  } catch {
+    /* sin almacenamiento: no pasa nada */
+  }
+};
 
 export interface AddPreset {
   brand?: string;
@@ -16,7 +32,14 @@ export function AddThreadDialog({ onClose, preset }: { onClose: () => void; pres
   const qc = useQueryClient();
   const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: api.brands, staleTime: Infinity });
 
-  const [brand, setBrand] = useState(preset?.brand ?? 'dmc');
+  const [brand, setBrandState] = useState(() => preset?.brand ?? readLastBrand());
+  const setBrand = (b: string) => {
+    setBrandState(b);
+    setCode('');
+    saveLastBrand(b);
+  };
+  const [added, setAdded] = useState<string[]>([]);
+  const [round, setRound] = useState(0);
   const [otherBrand, setOtherBrand] = useState('');
   const [code, setCode] = useState(preset?.code ?? '');
   const [hex, setHex] = useState(preset?.hex ?? '');
@@ -52,11 +75,19 @@ export function AddThreadDialog({ onClose, preset }: { onClose: () => void; pres
   });
 
   const save = useMutation({
-    mutationFn: () => api.add(input),
-    onSuccess: () => {
+    mutationFn: (vars: { keepOpen: boolean }) => (void vars, api.add(input)),
+    onSuccess: (res, { keepOpen }) => {
       qc.invalidateQueries({ queryKey: ['inventory'] });
       qc.invalidateQueries({ queryKey: ['stats'] });
-      onClose();
+      if (!keepOpen) return onClose();
+      const origin = res.conversion.origin;
+      const label = origin.brand === 'dmc' ? `DMC ${res.item.dmcCode}` : `${res.item.originBrandName} ${origin.code} → DMC ${res.item.dmcCode}`;
+      setAdded((a) => [`${label} (+${quantity})`, ...a]);
+      setCode('');
+      setHex('');
+      setNotes('');
+      setQuantity(1);
+      setRound((r) => r + 1);
     },
   });
 
@@ -69,30 +100,34 @@ export function AddThreadDialog({ onClose, preset }: { onClose: () => void; pres
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready && preview.data) save.mutate();
+          if (ready && preview.data) save.mutate({ keepOpen: false });
         }}
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
-          <label className="block">
-            <span className="mb-1 block text-sm text-muted">Marca</span>
-            <select className="field" value={brand} onChange={(e) => setBrand(e.target.value)}>
-              {brands.map((b) => (
-                <option key={b.code} value={b.code}>
-                  {b.name}
-                </option>
-              ))}
-              <option value={OTHER}>Otra marca…</option>
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-sm text-muted">Número</span>
-            {isOther ? (
-              <input className="field" value={code} onChange={(e) => setCode(e.target.value)} placeholder="p. ej. 45001" />
-            ) : (
-              <ColorSearch brand={brand} value={code} onChange={setCode} autoFocus={!preset?.code} />
-            )}
-          </label>
+        <div>
+          <span className="mb-1.5 block text-sm text-muted">¿De qué marca es el hilo?</span>
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Marca">
+            {[...brands.map((b) => ({ code: b.code, name: b.name })), { code: OTHER, name: 'Otra…' }].map((b) => (
+              <button
+                key={b.code}
+                type="button"
+                role="radio"
+                aria-checked={brand === b.code}
+                className={`rounded-full border px-3 py-1.5 text-sm transition ${brand === b.code ? 'border-accent bg-accent text-white' : 'border-line bg-card text-muted hover:text-ink'}`}
+                onClick={() => setBrand(b.code)}
+              >
+                {b.name}
+              </button>
+            ))}
+          </div>
         </div>
+        <label className="block">
+          <span className="mb-1 block text-sm text-muted">Número {isOther ? '' : `de ${brands.find((b) => b.code === brand)?.name ?? brand}`}</span>
+          {isOther ? (
+            <input className="field" value={code} onChange={(e) => setCode(e.target.value)} placeholder="p. ej. 45001" />
+          ) : (
+            <ColorSearch key={`${brand}-${round}`} brand={brand} value={code} onChange={setCode} autoFocus={!preset?.code || round > 0} />
+          )}
+        </label>
 
         {isOther && (
           <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
@@ -142,7 +177,7 @@ export function AddThreadDialog({ onClose, preset }: { onClose: () => void; pres
                         <Swatch hex={m.color.hex} size={28} />
                         <span className="font-semibold tabular-nums">DMC {m.color.code}</span>
                         <span className="min-w-0 flex-1 truncate text-sm text-muted">{m.color.name}</span>
-                        <MethodBadge method={m.method} deltaE={m.deltaE} />
+                        <MethodBadge method={m.method} deltaE={m.deltaE} approx={m.approx} />
                       </label>
                     ))}
                   </div>
@@ -165,9 +200,27 @@ export function AddThreadDialog({ onClose, preset }: { onClose: () => void; pres
         </div>
 
         <ErrorText error={save.error} />
-        <div className="flex justify-end gap-2 pt-1">
+        {added.length > 0 && (
+          <div className="rounded-lg bg-accent-soft/40 px-3 py-2 text-sm" aria-live="polite">
+            <p className="font-medium">Añadidos en esta tanda: {added.length}</p>
+            <ul className="mt-1 max-h-24 overflow-y-auto text-xs text-muted">
+              {added.map((a, i) => (
+                <li key={i}>✓ {a}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
           <button type="button" className="btn-ghost" onClick={onClose}>
-            Cancelar
+            {added.length ? 'Terminar' : 'Cancelar'}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost border border-line"
+            disabled={!ready || !preview.data || save.isPending}
+            onClick={() => save.mutate({ keepOpen: true })}
+          >
+            Añadir y seguir
           </button>
           <button type="submit" className="btn-primary" disabled={!ready || !preview.data || save.isPending}>
             {save.isPending ? 'Guardando…' : `Añadir${selected && !isDmc ? ` como DMC ${selected}` : ''}`}

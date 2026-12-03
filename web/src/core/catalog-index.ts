@@ -26,6 +26,8 @@ export interface Match {
   method: Method;
   /** CIEDE2000 entre origen y candidato (null si alguno no tiene color) */
   deltaE: number | null;
+  /** La carta da esta equivalencia como aproximada (p. ej. Luca-S «≈») */
+  approx?: boolean;
 }
 
 export type PublicColor = Omit<CatalogColor, 'lab'>;
@@ -42,6 +44,7 @@ export interface RawEquivalence {
   colorId: number;
   dmcColorId: number;
   source: 'CHART' | 'MANUAL';
+  approx?: boolean;
 }
 
 const DMC_ALIASES: Record<string, string> = { WHITE: 'BLANC', BLANCO: 'BLANC', CRUDO: 'ECRU' };
@@ -68,6 +71,8 @@ export class CatalogIndex {
   private readonly chartToDmc = new Map<number, number[]>();
   /** dmcId -> ids de otras marcas según carta */
   private readonly chartFromDmc = new Map<number, number[]>();
+  /** pares "colorId|dmcId" que la carta marca como aproximados */
+  private readonly approxPairs = new Set<string>();
 
   constructor(brands: BrandInfo[], colors: RawColor[], equivalences: RawEquivalence[]) {
     this.brands = brands;
@@ -92,6 +97,7 @@ export class CatalogIndex {
     for (const e of equivalences) {
       push(this.chartToDmc, e.colorId, e.dmcColorId);
       push(this.chartFromDmc, e.dmcColorId, e.colorId);
+      if (e.approx) this.approxPairs.add(`${e.colorId}|${e.dmcColorId}`);
     }
     // Marcas sin color propio: heredan el color del primer equivalente DMC
     for (const color of this.byId.values()) {
@@ -175,26 +181,28 @@ export class CatalogIndex {
     if (source.brand === targetBrand) return [{ color: strip(source), method: 'NATIVE', deltaE: 0 }];
     const results: Match[] = [];
     const seen = new Set<number>();
-    const add = (c: CatalogColor | undefined | null, method: Method) => {
+    const add = (c: CatalogColor | undefined | null, method: Method, approx = false) => {
       if (!c || seen.has(c.id)) return;
       seen.add(c.id);
-      const d = source.lab && c.lab && !(source.hexDerived && c.hexDerived) ? round(deltaE2000(source.lab, c.lab)) : null;
-      results.push({ color: strip(c), method, deltaE: d });
+      // Con un color heredado de su DMC (Cosmo, Luca-S…) el ΔE no significa nada
+      const d = source.lab && c.lab && !source.hexDerived && !c.hexDerived ? round(deltaE2000(source.lab, c.lab)) : null;
+      results.push({ color: strip(c), method, deltaE: d, ...(approx ? { approx: true } : {}) });
     };
 
     // 1. Carta: origen -> DMC (y DMC -> destino)
     const dmcIds = source.brand === 'dmc' ? [source.id] : this.chartToDmc.get(source.id) ?? [];
-    const chartHits: CatalogColor[] = [];
+    const chartHits: { c: CatalogColor; approx: boolean }[] = [];
     for (const dmcId of dmcIds) {
-      if (targetBrand === 'dmc') chartHits.push(this.byId.get(dmcId)!);
+      const legA = this.approxPairs.has(`${source.id}|${dmcId}`);
+      if (targetBrand === 'dmc') chartHits.push({ c: this.byId.get(dmcId)!, approx: legA });
       else for (const id of this.chartFromDmc.get(dmcId) ?? []) {
         const c = this.byId.get(id);
-        if (c?.brand === targetBrand) chartHits.push(c);
+        if (c?.brand === targetBrand) chartHits.push({ c, approx: legA || this.approxPairs.has(`${id}|${dmcId}`) });
       }
     }
     chartHits
-      .sort((a, b) => dist(source, a) - dist(source, b))
-      .forEach((c) => add(c, 'CHART'));
+      .sort((a, b) => Number(a.approx) - Number(b.approx) || dist(source, a.c) - dist(source, b.c))
+      .forEach(({ c, approx }) => add(c, 'CHART', approx));
 
     // 2. Más cercanos por color: al color propio y al de su DMC de carta,
     //    porque los hex de cada fabricante no siempre son fiables (p. ej. negros).

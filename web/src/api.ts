@@ -4,8 +4,10 @@ import { catalog } from './core/catalog';
 import { strip } from './core/catalog-index';
 import { normalizeHex } from './core/color-math';
 import { Inventory, parseBackup, type AddInput, type Filter } from './core/inventory';
+import { findPatternColors, toDmcColors } from './core/pattern';
 import { loadInventory, saveInventory } from './data/storage';
 
+export type { PatternColor, PatternThread } from './core/pattern';
 export type { AddInput, Color, InventoryGroup, InventoryItem, Match, Method, Resolution } from './core/inventory';
 export type Stats = ReturnType<Inventory['stats']>;
 
@@ -74,6 +76,16 @@ export const api = {
   adjustDmc: (code: string, delta: number) => mutate((inv) => inv.adjustDmc(code, delta)),
   update: (id: number, data: { quantity?: number; notes?: string; dmcCode?: string }) => mutate((inv) => inv.update(id, data)),
   remove: (id: number) => mutate((inv) => inv.remove(id)),
+
+  /** Lee un patrón en PDF y devuelve los colores DMC de su leyenda. */
+  analyzePattern: async (file: ArrayBuffer) => {
+    const { readPdfText } = await import('./data/pdf');
+    const text = await readPdfText(file);
+    const found = findPatternColors(text.pages, catalog());
+    return { ...found, pageCount: text.pageCount, readPages: text.readPages.length, noText: text.noText };
+  },
+  /** Color DMC añadido a mano a la lista de un patrón. */
+  patternColor: async (dmcCode: string) => toDmcColors([{ brand: 'dmc', code: dmcCode, page: 0, line: '', how: 'inline' }], catalog())[0] ?? null,
 
   exportCsv: async () => (await getInventory()).toCsv(),
   exportBackup: async () => {

@@ -4,7 +4,7 @@ import { CatalogIndex, type BrandInfo, type RawColor, type RawEquivalence } from
 interface CatalogFile {
   brands: { code: string; name: string; hasHex: boolean; description?: string }[];
   colors: { brand: string; code: string; name: string | null; hex: string | null }[];
-  charts: { brand: string; code: string; dmc: string }[];
+  charts: { brand: string; code: string; dmc: string; approx?: boolean }[];
 }
 
 /** Construye el índice del catálogo empaquetado (sin red). */
@@ -16,7 +16,7 @@ export function buildCatalog(file: CatalogFile = data as CatalogFile): CatalogIn
   for (const e of file.charts) {
     const colorId = ids.get(`${e.brand}|${e.code}`);
     const dmcColorId = ids.get(`dmc|${e.dmc}`);
-    if (colorId && dmcColorId) equivalences.push({ colorId, dmcColorId, source: 'CHART' });
+    if (colorId && dmcColorId) equivalences.push({ colorId, dmcColorId, source: 'CHART', approx: e.approx });
   }
   return new CatalogIndex(brands, colors, equivalences);
 }

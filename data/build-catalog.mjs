@@ -28,6 +28,7 @@ const brands = [
   { code: 'madeira', name: 'Madeira', hasHex: true, description: 'Madeira Stranded Cotton' },
   { code: 'ariadna', name: 'Ariadna', hasHex: true, description: 'Ariadna Mulina' },
   { code: 'cosmo', name: 'Cosmo', hasHex: false, description: 'Lecien Cosmo (solo carta de equivalencias)' },
+  { code: 'lucas', name: 'Luca-S', hasHex: false, description: 'Luca-S Mouliné (carta de equivalencias a DMC)' },
   { code: 'jpcoats', name: 'J&P Coats', hasHex: false, description: 'J&P Coats (solo carta de equivalencias)' },
 ];
 
@@ -82,6 +83,15 @@ for (const r of json('dmc-old-new-jp-coats-colors.json')) {
   }
   const a = stripZeros(String(r.anchorCode).trim());
   if (hasDmc && anchorCodes.has(a)) charts.push({ brand: 'anchor', code: a, dmc: d });
+}
+
+// Luca-S: solo tabla Luca-S -> DMC (exact=false: equivalencia aproximada)
+for (const r of json('lucas-dmc.json').rows) {
+  const d = normDmc(r.dmc);
+  if (!dmcCodes.has(d)) continue;
+  const code = r.lucas.trim();
+  colors.push({ brand: 'lucas', code, name: null, hex: null });
+  charts.push(r.exact ? { brand: 'lucas', code, dmc: d } : { brand: 'lucas', code, dmc: d, approx: true });
 }
 
 // Deduplica

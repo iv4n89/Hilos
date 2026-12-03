@@ -3,11 +3,13 @@ import { BackupPage } from './pages/Backup';
 import { CatalogPage } from './pages/Catalog';
 import { ConverterPage } from './pages/Converter';
 import { InventoryPage } from './pages/Inventory';
+import { PatternPage } from './pages/Pattern';
 
 const NAV = [
   { to: '/', label: 'Mis hilos', icon: 'M4 6h16M4 12h16M4 18h10' },
   { to: '/carta', label: 'Carta DMC', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
   { to: '/conversor', label: 'Conversor', icon: 'M7 7h11l-3-3M17 17H6l3 3' },
+  { to: '/patron', label: 'Patrón', icon: 'M5 3h10l4 4v14H5zM9 12h6M9 16h6M9 8h2' },
   { to: '/copias', label: 'Copias', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
 ];
 
@@ -48,13 +50,14 @@ export default function App() {
           <Route path="/" element={<InventoryPage />} />
           <Route path="/carta" element={<CatalogPage />} />
           <Route path="/conversor" element={<ConverterPage />} />
+          <Route path="/patron" element={<PatternPage />} />
           <Route path="/copias" element={<BackupPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
 
       {/* Barra inferior en móvil */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-line bg-paper/95 backdrop-blur sm:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-line bg-paper/95 backdrop-blur sm:hidden">
         {NAV.map((n) => (
           <NavLink
             key={n.to}

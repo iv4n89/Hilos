@@ -24,11 +24,16 @@ const METHOD: Record<Method, { label: string; cls: string; help: string }> = {
   MANUAL: { label: 'Manual', cls: 'bg-accent-soft text-accent', help: 'Elegido a mano' },
 };
 
-export function MethodBadge({ method, deltaE }: { method: Method; deltaE?: number | null }) {
+export function MethodBadge({ method, deltaE, approx }: { method: Method; deltaE?: number | null; approx?: boolean }) {
   const m = METHOD[method];
+  const isApprox = approx && method === 'CHART';
   return (
-    <span title={m.help} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${m.cls}`}>
+    <span
+      title={isApprox ? 'La carta del fabricante da esta equivalencia como aproximada' : m.help}
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${m.cls}`}
+    >
       {m.label}
+      {isApprox && ' ≈'}
       {method !== 'NATIVE' && deltaE != null && <DeltaE value={deltaE} />}
     </span>
   );

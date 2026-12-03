@@ -8,13 +8,18 @@ referencia original (marca + número).
 
 - **Mis hilos**: madejas por DMC, con +/− rápidos, orígenes de cada madeja, notas y filtros.
 - **Carta DMC**: los 489 colores; suma o resta madejas con un toque y ve cuáles te faltan.
-- **Conversor**: entre DMC, Anchor, Madeira, Ariadna, Cosmo y J&P Coats, o desde un color cualquiera.
+- **Añadir hilos de cualquier marca**: eliges la marca (se recuerda la última), escribes su número y se guarda como DMC
+  con la referencia original. Con *Añadir y seguir* metes varios de golpe.
+- **Conversor**: entre DMC, Anchor, Madeira, Ariadna, Cosmo, Luca-S y J&P Coats, o desde un color cualquiera.
+- **Patrón**: abres el PDF de un patrón, la app busca su tabla de colores, la pasa a DMC y te separa lo que ya tienes
+  de lo que tienes que comprar (con lista para compartir). Necesita un PDF con texto; los escaneos no se pueden leer.
 - **Otras marcas**: si la marca no está en el catálogo (Sullivans, Venus…), indicas su color y se asigna el DMC más parecido.
 - **Copias**: exporta una copia (.json) o un CSV con el menú Compartir de Android (Drive, Archivos, correo…) y restáurala cuando quieras.
 
 ## Cómo convierte
 
-1. **Carta**: si existe una equivalencia publicada (939 en el catálogo), va primero.
+1. **Carta**: si existe una equivalencia publicada (1435 en el catálogo), va primero. Las que la propia carta da como
+   aproximadas (muchas de Luca-S) aparecen como *Carta ≈*.
 2. **Por color**: los más parecidos según CIEDE2000 (ΔE < 2 casi idéntico, < 5 muy parecido).
 
 Al añadir un hilo eliges entre los candidatos; después puedes reasignarlo a otro DMC (queda como *manual*).

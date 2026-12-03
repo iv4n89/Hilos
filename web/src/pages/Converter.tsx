@@ -110,7 +110,7 @@ export function ConverterPage() {
                         <Swatch hex={m.color.hex} size={30} derived={m.color.hexDerived} />
                         <span className="font-semibold tabular-nums">{m.color.code}</span>
                         <span className="min-w-0 flex-1 truncate text-sm text-muted">{m.color.name}</span>
-                        <MethodBadge method={m.method} deltaE={m.deltaE} />
+                        <MethodBadge method={m.method} deltaE={m.deltaE} approx={m.approx} />
                       </li>
                     ))}
                   </ul>

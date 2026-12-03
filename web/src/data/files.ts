@@ -16,3 +16,14 @@ export async function shareFile(name: string, content: string, mime: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/** Comparte un texto corto (lista de la compra): menú Compartir en Android, portapapeles en el navegador. */
+export async function shareText(title: string, text: string): Promise<'shared' | 'copied'> {
+  if (isNative) {
+    const { Share } = await import('@capacitor/share');
+    await Share.share({ title, text, dialogTitle: title });
+    return 'shared';
+  }
+  await navigator.clipboard.writeText(text);
+  return 'copied';
+}

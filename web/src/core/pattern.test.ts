@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { buildCatalog } from './catalog';
+import { findPatternColors, type TextPiece } from './pattern';
+
+const cat = buildCatalog();
+
+/** Construye una página a partir de filas de celdas [texto, x]. */
+const page = (rows: [string, number][][], y0 = 100): TextPiece[] =>
+  rows.flatMap((cells, i) => cells.map(([str, x]) => ({ str, x, y: y0 + i * 14, width: str.length * 5, height: 10 })));
+
+describe('leyenda de un patrón', () => {
+  it('tabla con cabecera Symbol / DMC / Name / Stitches', () => {
+    const p = page([
+      [['Gatito en la ventana', 50]],
+      [['Symbol', 50], ['DMC', 110], ['Name', 160], ['Stitches', 400]],
+      [['×', 55], ['310', 110], ['Black', 160], ['1234', 400]],
+      [['◆', 55], ['3713', 110], ['Salmon Very Light', 160], ['87', 400]],
+      [['○', 55], ['BLANC', 110], ['White', 160], ['12', 400]],
+      [['Page 3', 300]],
+    ]);
+    const r = findPatternColors([p], cat);
+    expect(r.colors.map((c) => c.dmc.code).sort()).toEqual(['310', '3713', 'BLANC']);
+    // el número de puntadas no se confunde con un color
+    expect(r.threads.every((t) => t.how === 'column')).toBe(true);
+  });
+
+  it('dos columnas de marca: usa cada una con su marca', () => {
+    const p = page([
+      [['Sym', 40], ['Anchor', 100], ['DMC', 170], ['Description', 230]],
+      [['#', 40], ['403', 100], ['310', 170], ['Black', 230]],
+      [['@', 40], ['1', 100], ['B5200', 170], ['Snow White', 230]],
+    ]);
+    const r = findPatternColors([p], cat);
+    const codes = r.colors.map((c) => c.dmc.code);
+    expect(codes).toContain('310');
+    expect(codes).toContain('B5200');
+    // la fila ya trae su DMC: la columna Anchor no añade colores aparte
+    expect(r.threads.every((t) => t.brand === 'dmc')).toBe(true);
+    expect(codes).toHaveLength(2);
+  });
+
+  it('leyenda Luca-S: convierte a DMC', () => {
+    const p = page([
+      [['Symbol', 40], ['Luca-S', 100], ['Name', 170], ['Strands', 300]],
+      [['x', 40], ['01', 100], ['Salmon', 170], ['2', 300]],
+      [['+', 40], ['S1011', 100], ['', 170], ['2', 300]],
+    ]);
+    const r = findPatternColors([p], cat);
+    expect(r.docBrand).toBe('lucas');
+    const salmon = r.colors.find((c) => c.sources.some((s) => s.brand === 'lucas' && s.code === '01'));
+    expect(salmon?.dmc.code).toBe('3713');
+    expect(salmon?.conversion?.method).toBe('CHART');
+  });
+
+  it('referencias en el texto: «DMC 321», «Anchor 403»', () => {
+    const p = page([[['Use DMC 321 for the heart and Anchor 403 for the outline.', 50]]]);
+    const r = findPatternColors([p], cat);
+    expect(r.colors.map((c) => c.dmc.code).sort()).toEqual(['310', '321']);
+  });
+
+  it('sin cabecera: código seguido de su nombre DMC', () => {
+    const p = page([
+      [['■ 321 Red', 50]],
+      [['▲ 3865 Winter White', 50]],
+      [['Size 120 x 80 stitches, 14 count', 50]],
+    ]);
+    const r = findPatternColors([p], cat);
+    expect(r.colors.map((c) => c.dmc.code).sort()).toEqual(['321', '3865']);
+  });
+
+  it('una tabla que sigue en otra página sin repetir la cabecera', () => {
+    const p1 = page([
+      [['Symbol', 50], ['DMC', 110], ['Name', 160]],
+      [['×', 55], ['310', 110], ['Black', 160]],
+    ]);
+    const p2 = page([[['◆', 55], ['517', 110], ['Wedgwood Dark', 160]]], 60);
+    const r = findPatternColors([p1, p2], cat);
+    expect(r.colors.map((c) => c.dmc.code).sort()).toEqual(['310', '517']);
+  });
+});
