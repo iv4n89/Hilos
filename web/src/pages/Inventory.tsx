@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { api, type InventoryGroup, type InventoryItem } from '../api';
 import { AddThreadDialog } from '../components/AddThreadDialog';
 import { ColorSearch } from '../components/ColorSearch';
 import { useInventoryMutations } from '../hooks';
+import { reservations, type Reservation } from '../core/project';
 import { Empty, ErrorText, MethodBadge, Modal, Stepper, Swatch } from '../components/ui';
 
 const FILTERS = [
@@ -21,6 +22,8 @@ export function InventoryPage() {
 
   const stats = useQuery({ queryKey: ['stats'], queryFn: api.stats });
   const inventory = useQuery({ queryKey: ['inventory', q, filter], queryFn: () => api.inventory(q, filter), placeholderData: (p) => p });
+  const patterns = useQuery({ queryKey: ['patterns'], queryFn: api.patterns });
+  const reserved = useMemo(() => reservations(patterns.data ?? []), [patterns.data]);
 
   return (
     <div className="space-y-6">
@@ -64,7 +67,7 @@ export function InventoryPage() {
       ) : (
         <ul className="grid gap-3 md:grid-cols-2">
           {inventory.data?.map((g) => (
-            <GroupCard key={g.dmc.id} group={g} onEdit={setEditing} />
+            <GroupCard key={g.dmc.id} group={g} reserved={reserved.get(g.dmc.code) ?? null} onEdit={setEditing} />
           ))}
         </ul>
       )}
@@ -75,7 +78,7 @@ export function InventoryPage() {
   );
 }
 
-function GroupCard({ group, onEdit }: { group: InventoryGroup; onEdit: (i: InventoryItem) => void }) {
+function GroupCard({ group, reserved, onEdit }: { group: InventoryGroup; reserved: Reservation | null; onEdit: (i: InventoryItem) => void }) {
   const { adjust, adjustDmc } = useInventoryMutations();
   const onlyNative = group.items.length === 1 && group.items[0].method === 'NATIVE';
   const [open, setOpen] = useState(false);
@@ -103,6 +106,20 @@ function GroupCard({ group, onEdit }: { group: InventoryGroup; onEdit: (i: Inven
         </div>
       </div>
       {group.total === 0 && <p className="mt-2 text-xs font-medium text-accent">Agotado</p>}
+      {reserved && group.total > 0 && (
+        <p className="mt-2 text-xs text-muted">
+          📌 {Math.min(reserved.n, group.total)} {Math.min(reserved.n, group.total) === 1 ? 'apartada' : 'apartadas'} para{' '}
+          {reserved.by.map((b, i) => (
+            <span key={b.id}>
+              {i > 0 && ', '}
+              <Link className="underline" to={`/patron/${b.id}`}>
+                {b.name}
+              </Link>
+            </span>
+          ))}
+          {reserved.n > group.total && ` (necesita ${reserved.n})`}
+        </p>
+      )}
       {onlyNative && group.items[0].notes && <p className="mt-2 text-sm text-muted">📝 {group.items[0].notes}</p>}
 
       {!onlyNative && open && (

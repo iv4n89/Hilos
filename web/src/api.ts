@@ -8,6 +8,9 @@ import { gridToDmc } from './core/preview';
 import { countChart } from './core/chart';
 import { findPatternColors, toDmcColors } from './core/pattern';
 import { loadInventory, saveInventory } from './data/storage';
+import { deleteGrid, getGrid, loadPatterns, putGrid, savePatterns } from './data/patterns';
+import { newPatternId, type ProjectStatus, type SavedPattern } from './core/project';
+import type { PatternGrid } from './core/preview';
 
 export type { PatternColor, PatternThread } from './core/pattern';
 export type { AddInput, Color, InventoryGroup, InventoryItem, Match, Method, Resolution } from './core/inventory';
@@ -41,6 +44,30 @@ function mutate<T>(fn: (inv: Inventory) => T): Promise<T> {
   });
   queue = run.catch(() => undefined);
   return run;
+}
+
+let patterns: Promise<SavedPattern[]> | null = null;
+const getPatterns = () => (patterns ??= loadPatterns());
+/** Cambios en la lista de patrones, en la misma cola que el inventario. */
+function mutatePatterns<T>(fn: (list: SavedPattern[]) => T | Promise<T>): Promise<T> {
+  const run = queue.then(async () => {
+    const list = await getPatterns();
+    const result = await fn(list);
+    await savePatterns(list);
+    return result;
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+const STATUSES: ProjectStatus[] = ['saved', 'active', 'done'];
+/** Patrones de una copia: solo los que tienen lo imprescindible. */
+function parsePatterns(raw: unknown): SavedPattern[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter(
+    (p): p is SavedPattern =>
+      !!p && typeof p.id === 'string' && typeof p.name === 'string' && Array.isArray(p.colors) && Array.isArray(p.excluded) && STATUSES.includes(p.status),
+  );
 }
 
 export const api = {
@@ -119,14 +146,77 @@ export const api = {
   exportCsv: async () => (await getInventory()).toCsv(),
   exportBackup: async () => {
     const inv = await getInventory();
-    return JSON.stringify({ app: 'hilos', exportedAt: new Date().toISOString(), ...inv.data }, null, 2);
+    // los patrones van sin su vista previa (es grande y se rehace abriendo el PDF)
+    const list = (await getPatterns()).map((p) => ({ ...p, hasGrid: false }));
+    return JSON.stringify({ app: 'hilos', exportedAt: new Date().toISOString(), ...inv.data, patterns: list }, null, 2);
   },
-  /** Sustituye todo el inventario por el de la copia. Devuelve cuántas entradas se importaron. */
-  importBackup: (text: string) =>
-    mutate((inv) => {
+  /** Sustituye el inventario (y los patrones, si la copia los trae) por los de la copia. */
+  importBackup: async (text: string) => {
+    const items = await mutate((inv) => {
       const data = parseBackup(text, catalog());
       inv.data.items = data.items;
       inv.data.nextId = data.nextId;
       return data.items.length;
+    });
+    const list = parsePatterns((JSON.parse(text) as { patterns?: unknown }).patterns);
+    if (list) {
+      await mutatePatterns(async (current) => {
+        // las vistas previas de los patrones que siguen en la copia se conservan
+        const keep = new Set(list.map((p) => p.id));
+        for (const p of current) if (!keep.has(p.id)) await deleteGrid(p.id).catch(() => undefined);
+        current.splice(0, current.length, ...list);
+      });
+    }
+    return { items, patterns: list?.length ?? null };
+  },
+
+  // --- patrones guardados ---
+  patterns: async () => [...(await getPatterns())].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+  createPattern: (data: Omit<SavedPattern, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'hasGrid'>, grid: PatternGrid | null) =>
+    mutatePatterns(async (list) => {
+      const at = new Date().toISOString();
+      const p: SavedPattern = { ...data, id: newPatternId(), createdAt: at, updatedAt: at, status: 'saved' };
+      if (grid) {
+        try {
+          await putGrid(p.id, grid);
+          p.hasGrid = true;
+        } catch {
+          /* sin vista previa */
+        }
+      }
+      list.push(p);
+      return p;
     }),
+  savePattern: (p: SavedPattern) =>
+    mutatePatterns((list) => {
+      const i = list.findIndex((x) => x.id === p.id);
+      const next = { ...p, updatedAt: new Date().toISOString() };
+      if (i >= 0) list[i] = next;
+      else list.push(next);
+      return next;
+    }),
+  deletePattern: (id: string) =>
+    mutatePatterns(async (list) => {
+      const i = list.findIndex((x) => x.id === id);
+      if (i >= 0) list.splice(i, 1);
+      await deleteGrid(id).catch(() => undefined);
+    }),
+  patternGrid: async (id: string) => {
+    try {
+      return await getGrid(id);
+    } catch {
+      return null;
+    }
+  },
+  /** Termina un proyecto: descuenta las madejas usadas de tu inventario. */
+  finishProject: async (id: string, used: Record<string, number>) => {
+    await mutate((inv) => {
+      for (const [code, n] of Object.entries(used)) if (n > 0) inv.adjustDmc(code, -n);
+    });
+    return mutatePatterns((list) => {
+      const p = list.find((x) => x.id === id);
+      if (p) Object.assign(p, { status: 'done', used, finishedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+      return p;
+    });
+  },
 };

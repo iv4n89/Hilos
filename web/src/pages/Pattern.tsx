@@ -1,36 +1,20 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { api, type PatternColor } from '../api';
 import { ColorSearch } from '../components/ColorSearch';
-import { Empty, ErrorText, MethodBadge, Swatch } from '../components/ui';
+import { Empty, ErrorText, MethodBadge, Modal, Swatch } from '../components/ui';
 import { shareText } from '../data/files';
 import { strip, type PublicColor } from '../core/catalog-index';
 import { catalog } from '../core/catalog';
 import { fabricFor } from '../core/fabric';
 import { decodeGrid, renderGrid, type PatternGrid } from '../core/preview';
+import { available, patternNeeds, reservations, usageOnFinish, type ProjectStatus, type Reservation, type SavedPattern } from '../core/project';
 import { dmcDistance, similarity, substitutes, type Substitute } from '../core/substitute';
-import { DEFAULT_SKEIN_SETTINGS, neededSkeins, stitchesPerSkein, type SkeinSettings, type StitchType } from '../core/skeins';
+import { DEFAULT_SKEIN_SETTINGS, stitchesPerSkein, type SkeinSettings, type StitchType } from '../core/skeins';
 import { useInventoryMutations } from '../hooks';
 
-interface Saved {
-  name: string;
-  pageCount: number;
-  colors: PatternColor[];
-  excluded: string[];
-  settings?: SkeinSettings;
-  /** puntos escritos a mano por color DMC */
-  manual?: Record<string, number>;
-  /** resumen del conteo de la cuadrícula, si se hizo */
-  chart?: { total: number; pages: number; approximate: boolean } | null;
-  /** tamaño del diseño en puntos: del texto del patrón, medido en la cuadrícula o escrito a mano */
-  size?: { w: number; h: number; source: 'text' | 'chart' | 'manual' } | null;
-  /** margen de tela por lado, en cm */
-  frameMargin?: number;
-  /** tela elegida en la lista (varias pueden tener la misma cuenta, como Aida 25 y lino 25 sobre 1) */
-  fabricName?: string;
-  /** colores sustituidos por otro que ya tienes: DMC del patrón → DMC que usarás */
-  subs?: Record<string, string>;
-}
+type Saved = SavedPattern;
 
 /** Telas por puntos por pulgada: Aida y lino sobre 2 hilos; para petit point, lino sobre 1 y gasa de seda. */
 const FABRICS = [
@@ -57,55 +41,50 @@ interface Row {
   stitches: number | null;
   manual: boolean;
   need: number | null;
+  /** madejas libres del color con el que se borda (sin las apartadas para otros proyectos) */
   have: number;
   missing: number | null;
   /** color que ya tienes y usarás en su lugar */
   sub: { dmc: PublicColor; deltaE: number | null } | null;
+  /** madejas de ese color apartadas para otros proyectos en curso */
+  reserved: Reservation | null;
 }
 
-const KEY = 'hilos.pattern.v1';
-const load = (): Saved | null => {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? (JSON.parse(raw) as Saved) : null;
-  } catch {
-    return null;
-  }
-};
-const store = (s: Saved | null) => {
-  try {
-    if (s) localStorage.setItem(KEY, JSON.stringify(s));
-    else localStorage.removeItem(KEY);
-  } catch {
-    /* sin almacenamiento: se pierde al cerrar */
-  }
-};
-// La cuadrícula va aparte: es grande y, si no cabe, el resto del patrón se sigue guardando
-const GRID_KEY = 'hilos.pattern.grid.v1';
-const loadGrid = (): PatternGrid | null => {
-  try {
-    const raw = localStorage.getItem(GRID_KEY);
-    return raw ? (JSON.parse(raw) as PatternGrid) : null;
-  } catch {
-    return null;
-  }
-};
-const storeGrid = (g: PatternGrid | null) => {
-  try {
-    if (g) localStorage.setItem(GRID_KEY, JSON.stringify(g));
-    else localStorage.removeItem(GRID_KEY);
-  } catch {
-    /* no cabe: la vista previa dura hasta cerrar la app */
-  }
+const STATUS: Record<ProjectStatus, { label: string; className: string }> = {
+  active: { label: 'En curso', className: 'bg-accent text-white' },
+  saved: { label: 'Guardado', className: 'border border-line text-muted' },
+  done: { label: 'Terminado', className: 'bg-green-700 text-white' },
 };
 
+const inventoryQuery = { queryKey: ['inventory', '', 'all'], queryFn: () => api.inventory('', 'all') };
+const patternsQuery = { queryKey: ['patterns'], queryFn: api.patterns };
+const useStock = () => {
+  const inventory = useQuery(inventoryQuery);
+  return { inventory, stock: useMemo(() => new Map(inventory.data?.map((g) => [g.dmc.code, g.total]) ?? []), [inventory.data]) };
+};
+
+/** Lo que falta de un patrón con las madejas libres para él. */
+function shortage(p: Saved, free: Map<string, number>) {
+  let colors = 0;
+  let skeins = 0;
+  for (const n of patternNeeds(p)) {
+    const have = free.get(n.use) ?? 0;
+    const missing = n.need == null ? (have === 0 ? 1 : 0) : Math.max(0, n.need - have);
+    if (missing > 0) {
+      colors++;
+      if (n.need != null) skeins += missing;
+    }
+  }
+  return { colors, skeins };
+}
+
+/** Lista de patrones guardados y apertura de un PDF nuevo. */
 export function PatternPage() {
-  const [pattern, setPattern] = useState<Saved | null>(load);
-  const [notice, setNotice] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
   const [progress, setProgress] = useState<{ page: number; total: number } | null>(null);
-  const [grid, setGrid] = useState<PatternGrid | null>(loadGrid);
-  useEffect(() => store(pattern), [pattern]);
-  useEffect(() => storeGrid(grid), [grid]);
+  const patterns = useQuery(patternsQuery);
+  const { stock } = useStock();
 
   const analyze = useMutation({
     mutationFn: async (file: File) => {
@@ -113,43 +92,53 @@ export function PatternPage() {
       // un respiro para que se pinte «Leyendo…» antes del trabajo pesado
       await new Promise((r) => setTimeout(r, 30));
       const result = await api.analyzePattern(await file.arrayBuffer(), (page, total) => setProgress({ page, total }));
-      return { file, result };
+      const p = await api.createPattern(
+        {
+          name: file.name.replace(/\.pdf$/i, ''),
+          pageCount: result.pageCount,
+          colors: result.colors,
+          excluded: [],
+          manual: {},
+          chart: result.chart,
+          size: result.size,
+          settings: {
+            ...DEFAULT_SKEIN_SETTINGS,
+            fabricCount: result.hints.fabricCount ?? DEFAULT_SKEIN_SETTINGS.fabricCount,
+            strands: result.hints.strands ?? DEFAULT_SKEIN_SETTINGS.strands,
+          },
+        },
+        result.grid,
+      );
+      return { p, result };
     },
     onSettled: () => setProgress(null),
-    onSuccess: ({ file, result }) => {
-      setNotice(
-        result.noText
-          ? 'Este PDF no tiene texto (parece un escaneo o una imagen), así que no se puede leer su leyenda. Añade los colores a mano.'
-          : result.colors.length === 0
-            ? 'No he encontrado la tabla de colores. Puedes añadir los colores a mano.'
-            : result.readPages < result.pageCount
-              ? `El PDF tiene ${result.pageCount} páginas: he leído las ${result.readPages} primeras y últimas.`
-              : null,
-      );
-      setGrid(result.grid);
-      setPattern({
-        name: file.name.replace(/\.pdf$/i, ''),
-        pageCount: result.pageCount,
-        colors: result.colors,
-        excluded: [],
-        manual: {},
-        chart: result.chart,
-        size: result.size,
-        settings: {
-          ...DEFAULT_SKEIN_SETTINGS,
-          fabricCount: result.hints.fabricCount ?? DEFAULT_SKEIN_SETTINGS.fabricCount,
-          strands: result.hints.strands ?? DEFAULT_SKEIN_SETTINGS.strands,
-        },
-      });
+    onSuccess: ({ p, result }) => {
+      qc.invalidateQueries({ queryKey: ['patterns'] });
+      const msg = result.noText
+        ? 'Este PDF no tiene texto (parece un escaneo o una imagen), así que no se puede leer su leyenda. Añade los colores a mano.'
+        : result.colors.length === 0
+          ? 'No he encontrado la tabla de colores. Puedes añadir los colores a mano.'
+          : result.readPages < result.pageCount
+            ? `El PDF tiene ${result.pageCount} páginas: he leído las ${result.readPages} primeras y últimas.`
+            : null;
+      navigate(`/patron/${p.id}`, { state: { notice: msg } });
     },
   });
+
+  const list = patterns.data ?? [];
+  const groups: [ProjectStatus, string][] = [
+    ['active', 'En curso'],
+    ['saved', 'Guardados'],
+    ['done', 'Terminados'],
+  ];
 
   return (
     <div className="space-y-6">
       <section>
-        <h1 className="font-display text-3xl">Patrón</h1>
+        <h1 className="font-display text-3xl">Patrones</h1>
         <p className="mt-1 max-w-2xl text-muted">
-          Abre el PDF de un patrón: busco su tabla de colores, la paso a DMC y te digo qué hilos ya tienes y cuáles tienes que comprar. Todo se hace en el teléfono.
+          Abre el PDF de un patrón: busco su tabla de colores, la paso a DMC y te digo qué hilos ya tienes y cuáles tienes que comprar. Cuando lo empieces, sus madejas
+          quedan apartadas para que no cuenten en otros patrones.
         </p>
       </section>
 
@@ -159,9 +148,7 @@ export function PatternPage() {
             ? progress && progress.page < progress.total
               ? `Leyendo página ${progress.page} de ${progress.total}…`
               : 'Buscando colores y contando puntos…'
-            : pattern
-              ? 'Abrir otro PDF'
-              : 'Abrir PDF del patrón'}
+            : 'Abrir PDF de un patrón'}
           <input
             type="file"
             accept="application/pdf,.pdf"
@@ -173,60 +160,282 @@ export function PatternPage() {
             }}
           />
         </label>
-        {pattern && (
-          <button
-            className="btn-ghost"
-            onClick={() => {
-              setPattern(null);
-              setGrid(null);
-              setNotice(null);
-            }}
-          >
-            Cerrar patrón
-          </button>
-        )}
       </section>
 
       <ErrorText error={analyze.error ? new Error('No he podido abrir el PDF. ¿Está protegido o dañado?') : null} />
-      {notice && <p className="rounded-lg border border-line bg-card px-4 py-3 text-sm">{notice}</p>}
-
-      {pattern ? (
-        <PatternResult pattern={pattern} grid={grid} onChange={setPattern} />
-      ) : (
-        !analyze.isPending && (
-          <Empty title="Ningún patrón abierto">
-            Funciona con PDFs que tengan texto (los de diseñadores y tiendas lo suelen tener). Los escaneos no se pueden leer.
-          </Empty>
-        )
-      )}
+      <ErrorText error={patterns.error} />
+      {list.length === 0
+        ? !analyze.isPending &&
+          patterns.isSuccess && (
+            <Empty title="Ningún patrón guardado">
+              Funciona con PDFs que tengan texto (los de diseñadores y tiendas lo suelen tener). Los escaneos no se pueden leer.
+            </Empty>
+          )
+        : groups.map(([status, title]) => {
+            const items = list.filter((p) => p.status === status);
+            if (!items.length) return null;
+            return (
+              <section key={status}>
+                <h2 className="mb-2 font-display text-xl">
+                  {title} ({items.length})
+                </h2>
+                <ul className="grid gap-2 md:grid-cols-2">
+                  {items.map((p) => {
+                    const colors = patternNeeds(p);
+                    const s = status === 'done' ? null : shortage(p, available(stock, reservations(list, p.id)));
+                    return (
+                      <li key={p.id}>
+                        <Link to={`/patron/${p.id}`} className="block rounded-xl border border-line bg-card px-4 py-3 hover:border-accent">
+                          <div className="flex items-center gap-3">
+                            <div className="flex shrink-0 -space-x-1.5">
+                              {colors.slice(0, 5).map((c) => (
+                                <Swatch key={c.color.dmc.code} hex={c.color.dmc.hex} size={20} />
+                              ))}
+                            </div>
+                            <p className="min-w-0 flex-1 truncate font-semibold">{p.name}</p>
+                            <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${STATUS[p.status].className}`}>{STATUS[p.status].label}</span>
+                          </div>
+                          <p className="mt-1 text-sm text-muted">
+                            {colors.length} {colors.length === 1 ? 'color' : 'colores'}
+                            {s &&
+                              (s.colors
+                                ? ` · faltan ${s.colors} ${s.colors === 1 ? 'color' : 'colores'}${s.skeins ? ` (${s.skeins} ${s.skeins === 1 ? 'madeja' : 'madejas'})` : ''}`
+                                : ' · tienes todo')}
+                            {p.status === 'done' && p.finishedAt && ` · terminado el ${new Date(p.finishedAt).toLocaleDateString('es-ES')}`}
+                          </p>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
     </div>
   );
 }
 
-function PatternResult({ pattern, grid, onChange }: { pattern: Saved; grid: PatternGrid | null; onChange: (p: Saved) => void }) {
-  const inventory = useQuery({ queryKey: ['inventory', '', 'all'], queryFn: () => api.inventory('', 'all') });
+/** Un patrón guardado. */
+export function PatternDetailPage() {
+  const { id } = useParams();
+  const qc = useQueryClient();
+  const patterns = useQuery(patternsQuery);
+  const grid = useQuery({ queryKey: ['pattern-grid', id], queryFn: () => api.patternGrid(id!), enabled: !!id, staleTime: Infinity });
+  const pattern = patterns.data?.find((p) => p.id === id);
+  const location = useLocation();
+  const [notice, setNotice] = useState<string | null>(() => (location.state as { notice?: string | null } | null)?.notice ?? null);
+
+  // los cambios se ven al momento y se guardan detrás
+  const save = useMutation({ mutationFn: api.savePattern });
+  const onChange = (p: Saved) => {
+    qc.setQueryData<Saved[]>(['patterns'], (list) => list?.map((x) => (x.id === p.id ? p : x)));
+    save.mutate(p);
+  };
+
+  if (patterns.isPending) return null;
+  if (!pattern)
+    return (
+      <div className="space-y-4">
+        <BackLink />
+        <Empty title="Este patrón ya no existe" />
+      </div>
+    );
+  return (
+    <div className="space-y-6">
+      <BackLink />
+      <ErrorText error={save.error} />
+      {notice && (
+        <p className="flex items-start gap-2 rounded-lg border border-line bg-card px-4 py-3 text-sm">
+          <span className="flex-1">{notice}</span>
+          <button className="text-muted" aria-label="Cerrar aviso" onClick={() => setNotice(null)}>
+            ×
+          </button>
+        </p>
+      )}
+      <PatternResult pattern={pattern} all={patterns.data ?? []} grid={grid.data ?? null} onChange={onChange} />
+    </div>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link to="/patron" className="inline-block text-sm text-muted hover:text-ink">
+      ← Mis patrones
+    </Link>
+  );
+}
+
+/** Estado del proyecto: empezarlo aparta sus madejas; terminarlo las descuenta. */
+function ProjectCard({ pattern, all, stock, onChange }: { pattern: Saved; all: Saved[]; stock: Map<string, number>; onChange: (p: Saved) => void }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [finishing, setFinishing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const reserved = [...reservations(all.map((p) => (p.id === pattern.id ? { ...p, status: 'active' as const } : p))).values()]
+    .flatMap((r) => r.by)
+    .filter((b) => b.id === pattern.id)
+    .reduce((n, b) => n + b.n, 0);
+  const remove = useMutation({
+    mutationFn: () => api.deletePattern(pattern.id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['patterns'] });
+      navigate('/patron', { replace: true });
+    },
+  });
+  const used = Object.entries(pattern.used ?? {});
+
+  return (
+    <section className="rounded-2xl border border-line bg-card p-4">
+      <div className="flex items-start gap-3">
+        {renaming ? (
+          <form
+            className="flex flex-1 gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = String(new FormData(e.currentTarget).get('name') ?? '').trim();
+              if (name) onChange({ ...pattern, name });
+              setRenaming(false);
+            }}
+          >
+            <input name="name" className="field min-w-0 flex-1" defaultValue={pattern.name} autoFocus aria-label="Nombre del patrón" />
+            <button className="btn-primary px-3 text-sm">OK</button>
+          </form>
+        ) : (
+          <button className="min-w-0 flex-1 text-left font-display text-xl" title="Cambiar el nombre" onClick={() => setRenaming(true)}>
+            {pattern.name} <span className="text-sm text-muted">✎</span>
+          </button>
+        )}
+        <span className={`mt-1 shrink-0 rounded-full px-2 py-0.5 text-xs ${STATUS[pattern.status].className}`}>{STATUS[pattern.status].label}</span>
+      </div>
+
+      {pattern.status === 'saved' && (
+        <>
+          <p className="mt-2 text-sm text-muted">
+            Cuando lo empieces, sus madejas{reserved ? ` (${reserved})` : ''} quedarán apartadas: en los demás patrones no contarán como disponibles.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button className="btn-primary" onClick={() => onChange({ ...pattern, status: 'active' })}>
+              Empezar proyecto
+            </button>
+          </div>
+        </>
+      )}
+      {pattern.status === 'active' && (
+        <>
+          <p className="mt-2 text-sm text-muted">
+            {reserved ? `Tiene apartadas ${reserved} ${reserved === 1 ? 'madeja' : 'madejas'} de tus hilos.` : 'Aún no sé cuántas madejas necesita: escribe los puntos de sus colores.'}{' '}
+            Al terminarlo, se descuentan de Mis hilos.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button className="btn-primary" onClick={() => setFinishing(true)}>
+              Terminar proyecto
+            </button>
+            <button className="btn-ghost border border-line" onClick={() => onChange({ ...pattern, status: 'saved' })}>
+              Pausar (liberar madejas)
+            </button>
+          </div>
+        </>
+      )}
+      {pattern.status === 'done' && (
+        <>
+          <p className="mt-2 text-sm text-muted">
+            Terminado{pattern.finishedAt ? ` el ${new Date(pattern.finishedAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}.
+            {used.length > 0 && ` Se descontaron ${used.reduce((n, [, v]) => n + v, 0)} madejas de Mis hilos.`}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button className="btn-ghost border border-line" onClick={() => onChange({ ...pattern, status: 'saved' })}>
+              Volver a guardados
+            </button>
+          </div>
+        </>
+      )}
+      <button
+        className="mt-3 text-xs text-muted underline"
+        disabled={remove.isPending}
+        onClick={() => confirm(`¿Borrar «${pattern.name}»? Tus hilos no cambian.`) && remove.mutate()}
+      >
+        Borrar patrón
+      </button>
+      {finishing && <FinishDialog pattern={pattern} stock={stock} onClose={() => setFinishing(false)} />}
+    </section>
+  );
+}
+
+/** Terminar: confirma cuántas madejas de cada color se han gastado y las descuenta. */
+function FinishDialog({ pattern, stock, onClose }: { pattern: Saved; stock: Map<string, number>; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [used, setUsed] = useState(() => usageOnFinish(pattern, stock));
+  const cat = catalog();
+  // solo los colores que tienes: de los demás no hay nada que descontar
+  const codes = [...new Set(patternNeeds(pattern).map((n) => n.use))].filter((c) => (stock.get(c) ?? 0) > 0).sort(compare);
+  const finish = useMutation({
+    mutationFn: () => api.finishProject(pattern.id, Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0))),
+    onSuccess: () => {
+      qc.invalidateQueries();
+      onClose();
+    },
+  });
+  const total = Object.values(used).reduce((n, v) => n + v, 0);
+  return (
+    <Modal title="Terminar proyecto" onClose={onClose}>
+      <p className="text-sm text-muted">
+        Revisa cuántas madejas has gastado de cada color: se descontarán de Mis hilos. Si te sobró alguna empezada, déjala en Mis hilos poniendo una menos aquí.
+      </p>
+      <ul className="mt-3 divide-y divide-line">
+        {codes.map((code) => {
+          const n = used[code] ?? 0;
+          const have = stock.get(code) ?? 0;
+          return (
+            <li key={code} className="flex items-center gap-3 py-2">
+              <Swatch hex={cat.find('dmc', code)?.hex ?? null} size={24} />
+              <span className="flex-1 tabular-nums">
+                DMC {code} <span className="text-xs text-muted">· tienes {have}</span>
+              </span>
+              <button className="btn-ghost h-8 w-8 border border-line p-0" aria-label={`Una menos de DMC ${code}`} disabled={n <= 0} onClick={() => setUsed({ ...used, [code]: n - 1 })}>
+                −
+              </button>
+              <span className="w-6 text-center tabular-nums">{n}</span>
+              <button className="btn-ghost h-8 w-8 border border-line p-0" aria-label={`Una más de DMC ${code}`} disabled={n >= have} onClick={() => setUsed({ ...used, [code]: n + 1 })}>
+                +
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <ErrorText error={finish.error} />
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={finish.isPending} onClick={() => finish.mutate()}>
+          {total ? `Descontar ${total} ${total === 1 ? 'madeja' : 'madejas'} y terminar` : 'Terminar sin descontar'}
+        </button>
+        <button className="btn-ghost" onClick={onClose}>
+          Cancelar
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function PatternResult({ pattern, all, grid, onChange }: { pattern: Saved; all: Saved[]; grid: PatternGrid | null; onChange: (p: Saved) => void }) {
+  const { inventory, stock } = useStock();
   const { adjustDmc } = useInventoryMutations();
   const [adding, setAdding] = useState('');
   const [shared, setShared] = useState<string | null>(null);
 
   const settings = pattern.settings ?? DEFAULT_SKEIN_SETTINGS;
   const manual = pattern.manual ?? {};
-  const stock = useMemo(() => new Map(inventory.data?.map((g) => [g.dmc.code, g.total]) ?? []), [inventory.data]);
+  // madejas apartadas por otros proyectos en curso: no cuentan como tuyas para este
+  const reserved = useMemo(() => reservations(all, pattern.id), [all, pattern.id]);
+  const free = useMemo(() => available(stock, reserved), [stock, reserved]);
   const subs = pattern.subs ?? {};
   const cat = catalog();
   const excluded = pattern.colors.filter((c) => pattern.excluded.includes(c.dmc.code));
-  const rows: Row[] = pattern.colors
-    .filter((c) => !pattern.excluded.includes(c.dmc.code))
-    .map((c) => {
-      const m = manual[c.dmc.code];
-      const stitches = m ?? c.stitches ?? null;
-      // los puntos escritos a mano mandan sobre las madejas de la leyenda
-      const need = neededSkeins({ stitches, skeins: m != null ? null : (c.skeins ?? null) }, settings);
-      const subColor = subs[c.dmc.code] ? cat.find('dmc', subs[c.dmc.code]) : null;
+  const rows: Row[] = patternNeeds(pattern)
+    .map(({ color: c, stitches, manual: isManual, need, use }) => {
+      const subColor = use !== c.dmc.code ? cat.find('dmc', use) : null;
       const sub = subColor ? { dmc: strip(subColor), deltaE: dmcDistance(cat, c.dmc.code, subColor.code) } : null;
       // con un sustituto, lo que cuenta son las madejas del sustituto
-      const have = stock.get(sub?.dmc.code ?? c.dmc.code) ?? 0;
-      return { color: c, stitches, manual: m != null, need, have, missing: need == null ? null : Math.max(0, need - have), sub };
+      const have = free.get(use) ?? 0;
+      return { color: c, stitches, manual: isManual, need, have, missing: need == null ? null : Math.max(0, need - have), sub, reserved: reserved.get(use) ?? null };
     })
     .sort((a, b) => compare(a.color.dmc.code, b.color.dmc.code));
   // Comprar: si sabemos cuántas hacen falta, cuando faltan; si no, cuando no tienes ninguna
@@ -240,7 +449,7 @@ function PatternResult({ pattern, grid, onChange }: { pattern: Saved; grid: Patt
   // ni uno que ya sustituye a otro (acabarían dos colores bordados con el mismo hilo)
   const taken = new Set([...rows.map((r) => r.color.dmc.code), ...rows.flatMap((r) => (r.sub ? [r.sub.dmc.code] : []))]);
   const suggestions = new Map<string, Substitute[]>();
-  for (const r of toBuy) if (!r.sub && r.have === 0) suggestions.set(r.color.dmc.code, substitutes(cat, r.color.dmc.code, stock, taken, { limit: 4 }));
+  for (const r of toBuy) if (!r.sub && r.have === 0) suggestions.set(r.color.dmc.code, substitutes(cat, r.color.dmc.code, free, taken, { limit: 4 }));
   // Para probar en la vista previa: el mejor sustituto de cada color sin decidir, sin repetir ninguno
   const trial: Record<string, string> = {};
   const used = new Set(taken);
@@ -298,9 +507,10 @@ function PatternResult({ pattern, grid, onChange }: { pattern: Saved; grid: Patt
 
   return (
     <div className="space-y-6">
+      <ProjectCard pattern={pattern} all={all} stock={stock} onChange={onChange} />
+
       <section className="rounded-2xl border border-line bg-card p-4">
-        <p className="font-display text-xl">{pattern.name}</p>
-        <p className="mt-1 text-muted">
+        <p className="text-muted">
           <strong className="text-ink">{active.length}</strong> colores DMC · <strong className="text-ink">{have.length}</strong> completos ·{' '}
           <strong className="text-accent">{toBuy.length}</strong> por comprar
           {skeinsToBuy > 0 && (
@@ -560,6 +770,7 @@ function ColorRow({
         <span className="text-muted">
           · tienes {have}
           {sub && ` del ${sub.dmc.code}`}
+          {row.reserved && ` libres (${row.reserved.n} apartadas para ${row.reserved.by.map((b) => `«${b.name}»`).join(', ')})`}
         </span>
         {missing != null && missing > 0 && <strong className="text-accent">· faltan {missing}</strong>}
         {missing === 0 && <span className="font-medium text-green-700">· suficiente ✓</span>}

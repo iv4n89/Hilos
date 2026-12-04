@@ -26,8 +26,10 @@ export function BackupPage() {
   const exportCsv = useMutation({ mutationFn: async () => shareFile(`hilos-${stamp()}.csv`, await api.exportCsv(), 'text/csv') });
   const importJson = useMutation({
     mutationFn: async (file: File) => api.importBackup(await file.text()),
-    onSuccess: (n) => {
-      setMessage(`Copia restaurada: ${n} entradas.`);
+    onSuccess: ({ items, patterns }) => {
+      setMessage(
+        `Copia restaurada: ${items} entradas${patterns != null ? ` y ${patterns} ${patterns === 1 ? 'patrón' : 'patrones'} (si alguno no tiene vista previa, vuelve a abrir su PDF)` : ''}.`,
+      );
       qc.invalidateQueries();
     },
   });
@@ -37,7 +39,7 @@ export function BackupPage() {
       <section>
         <h1 className="font-display text-3xl">Copias de seguridad</h1>
         <p className="mt-1 text-muted">
-          Tus hilos se guardan solo en {isNative ? 'este teléfono' : 'este navegador'}. Si {isNative ? 'desinstalas la app o borras sus datos' : 'borras los datos del navegador'}, se pierden: exporta una copia de vez en cuando.
+          Tus hilos y tus patrones se guardan solo en {isNative ? 'este teléfono' : 'este navegador'}. Si {isNative ? 'desinstalas la app o borras sus datos' : 'borras los datos del navegador'}, se pierden: exporta una copia de vez en cuando.
         </p>
       </section>
 
@@ -66,7 +68,7 @@ export function BackupPage() {
 
       <section className="rounded-2xl border border-line bg-card p-5">
         <h2 className="font-semibold">Restaurar una copia</h2>
-        <p className="mt-1 text-sm text-muted">Sustituye todo tu inventario actual por el de la copia.</p>
+        <p className="mt-1 text-sm text-muted">Sustituye todo tu inventario actual por el de la copia, y también tus patrones y proyectos si la copia los trae.</p>
         <input
           ref={fileRef}
           type="file"
@@ -76,7 +78,7 @@ export function BackupPage() {
             const file = e.target.files?.[0];
             e.target.value = '';
             setMessage(null);
-            if (file && confirm(`¿Sustituir tu inventario por el de «${file.name}»?`)) importJson.mutate(file);
+            if (file && confirm(`¿Sustituir tu inventario y tus patrones por los de «${file.name}»?`)) importJson.mutate(file);
           }}
         />
         <button className="btn-outline mt-4" onClick={() => fileRef.current?.click()} disabled={importJson.isPending}>

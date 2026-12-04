@@ -3,13 +3,13 @@ import { BackupPage } from './pages/Backup';
 import { CatalogPage } from './pages/Catalog';
 import { ConverterPage } from './pages/Converter';
 import { InventoryPage } from './pages/Inventory';
-import { PatternPage } from './pages/Pattern';
+import { PatternDetailPage, PatternPage } from './pages/Pattern';
 
 const NAV = [
   { to: '/', label: 'Mis hilos', icon: 'M4 6h16M4 12h16M4 18h10' },
   { to: '/carta', label: 'Carta DMC', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
   { to: '/conversor', label: 'Conversor', icon: 'M7 7h11l-3-3M17 17H6l3 3' },
-  { to: '/patron', label: 'Patrón', icon: 'M5 3h10l4 4v14H5zM9 12h6M9 16h6M9 8h2' },
+  { to: '/patron', label: 'Patrones', icon: 'M5 3h10l4 4v14H5zM9 12h6M9 16h6M9 8h2' },
   { to: '/copias', label: 'Copias', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
 ];
 
@@ -35,7 +35,7 @@ export default function App() {
               <NavLink
                 key={n.to}
                 to={n.to}
-                end
+                end={n.to === '/'}
                 className={({ isActive }) => `rounded-lg px-3 py-1.5 text-sm ${isActive ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:text-ink'}`}
               >
                 {n.label}
@@ -51,6 +51,7 @@ export default function App() {
           <Route path="/carta" element={<CatalogPage />} />
           <Route path="/conversor" element={<ConverterPage />} />
           <Route path="/patron" element={<PatternPage />} />
+          <Route path="/patron/:id" element={<PatternDetailPage />} />
           <Route path="/copias" element={<BackupPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -62,7 +63,7 @@ export default function App() {
           <NavLink
             key={n.to}
             to={n.to}
-            end
+            end={n.to === '/'}
             className={({ isActive }) => `flex flex-col items-center gap-0.5 py-2 text-[11px] ${isActive ? 'font-medium text-accent' : 'text-muted'}`}
           >
             <Icon d={n.icon} />

@@ -11,7 +11,9 @@ referencia original (marca + número).
 - **Añadir hilos de cualquier marca**: eliges la marca (se recuerda la última), escribes su número y se guarda como DMC
   con la referencia original. Con *Añadir y seguir* metes varios de golpe.
 - **Conversor**: entre DMC, Anchor, Madeira, Ariadna, Cosmo, Luca-S y J&P Coats, o desde un color cualquiera.
-- **Patrón**: abres el PDF de un patrón, la app busca su tabla de colores, la pasa a DMC y te separa lo que ya tienes
+- **Patrones**: guarda todos los patrones que quieras. Al **empezar un proyecto** sus madejas quedan apartadas (no cuentan
+  como disponibles en los demás patrones y Mis hilos lo indica); al **terminarlo** confirmas lo gastado y se descuenta.
+  Abres el PDF de un patrón, la app busca su tabla de colores, la pasa a DMC y te separa lo que ya tienes
   de lo que tienes que comprar (con lista para compartir). Si la leyenda trae los puntos (o las madejas) de cada color,
   calcula cuántas madejas te faltan según la tela, las hebras, el tipo de punto (cruz completa o medio punto) y un margen.
   Incluye telas de **petit point** (lino sobre 1 hilo y gasa de seda, de 25 ct en adelante, o cualquier otra cuenta). Si no los trae, **cuenta los símbolos de la
@@ -22,7 +24,7 @@ referencia original (marca + número).
   **vista previa** del diseño, dibujado punto a punto, para compararlo con los colores originales, los que has elegido o las sugerencias. Necesita un PDF con texto; los escaneos no se
   pueden leer.
 - **Otras marcas**: si la marca no está en el catálogo (Sullivans, Venus…), indicas su color y se asigna el DMC más parecido.
-- **Copias**: exporta una copia (.json) o un CSV con el menú Compartir de Android (Drive, Archivos, correo…) y restáurala cuando quieras.
+- **Copias**: exporta una copia (.json, con tus hilos y tus patrones) o un CSV con el menú Compartir de Android (Drive, Archivos, correo…) y restáurala cuando quieras.
 
 ## Cómo convierte
 
