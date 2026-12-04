@@ -4,7 +4,10 @@ import { api, type PatternColor } from '../api';
 import { ColorSearch } from '../components/ColorSearch';
 import { Empty, ErrorText, MethodBadge, Swatch } from '../components/ui';
 import { shareText } from '../data/files';
+import { strip, type PublicColor } from '../core/catalog-index';
+import { catalog } from '../core/catalog';
 import { fabricFor } from '../core/fabric';
+import { dmcDistance, similarity, substitutes, type Substitute } from '../core/substitute';
 import { DEFAULT_SKEIN_SETTINGS, neededSkeins, stitchesPerSkein, type SkeinSettings } from '../core/skeins';
 import { useInventoryMutations } from '../hooks';
 
@@ -22,6 +25,8 @@ interface Saved {
   size?: { w: number; h: number; source: 'text' | 'chart' | 'manual' } | null;
   /** margen de tela por lado, en cm */
   frameMargin?: number;
+  /** colores sustituidos por otro que ya tienes: DMC del patrón → DMC que usarás */
+  subs?: Record<string, string>;
 }
 
 const FABRICS = [
@@ -43,6 +48,8 @@ interface Row {
   need: number | null;
   have: number;
   missing: number | null;
+  /** color que ya tienes y usarás en su lugar */
+  sub: { dmc: PublicColor; deltaE: number | null } | null;
 }
 
 const KEY = 'hilos.pattern.v1';
@@ -172,6 +179,8 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
   const settings = pattern.settings ?? DEFAULT_SKEIN_SETTINGS;
   const manual = pattern.manual ?? {};
   const stock = useMemo(() => new Map(inventory.data?.map((g) => [g.dmc.code, g.total]) ?? []), [inventory.data]);
+  const subs = pattern.subs ?? {};
+  const cat = catalog();
   const excluded = pattern.colors.filter((c) => pattern.excluded.includes(c.dmc.code));
   const rows: Row[] = pattern.colors
     .filter((c) => !pattern.excluded.includes(c.dmc.code))
@@ -180,8 +189,11 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
       const stitches = m ?? c.stitches ?? null;
       // los puntos escritos a mano mandan sobre las madejas de la leyenda
       const need = neededSkeins({ stitches, skeins: m != null ? null : (c.skeins ?? null) }, settings);
-      const have = stock.get(c.dmc.code) ?? 0;
-      return { color: c, stitches, manual: m != null, need, have, missing: need == null ? null : Math.max(0, need - have) };
+      const subColor = subs[c.dmc.code] ? cat.find('dmc', subs[c.dmc.code]) : null;
+      const sub = subColor ? { dmc: strip(subColor), deltaE: dmcDistance(cat, c.dmc.code, subColor.code) } : null;
+      // con un sustituto, lo que cuenta son las madejas del sustituto
+      const have = stock.get(sub?.dmc.code ?? c.dmc.code) ?? 0;
+      return { color: c, stitches, manual: m != null, need, have, missing: need == null ? null : Math.max(0, need - have), sub };
     })
     .sort((a, b) => compare(a.color.dmc.code, b.color.dmc.code));
   // Comprar: si sabemos cuántas hacen falta, cuando faltan; si no, cuando no tienes ninguna
@@ -190,6 +202,18 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
   const skeinsToBuy = toBuy.reduce((n, r) => n + (r.missing ?? 0), 0);
   const unknown = rows.filter((r) => r.need == null).length;
   const active = rows;
+
+  // Sustitutos posibles para los colores que no tienes: nunca un color que ya usa el patrón
+  // ni uno que ya sustituye a otro (acabarían dos colores bordados con el mismo hilo)
+  const taken = new Set([...rows.map((r) => r.color.dmc.code), ...rows.flatMap((r) => (r.sub ? [r.sub.dmc.code] : []))]);
+  const suggestions = new Map<string, Substitute[]>();
+  for (const r of toBuy) if (!r.sub && r.have === 0) suggestions.set(r.color.dmc.code, substitutes(cat, r.color.dmc.code, stock, taken, { limit: 4 }));
+  const setSub = (code: string, to: string | null) => {
+    const next = { ...subs };
+    if (to) next[code] = to;
+    else delete next[code];
+    onChange({ ...pattern, subs: next });
+  };
 
   const setSettings = (patch: Partial<SkeinSettings>) => onChange({ ...pattern, settings: { ...settings, ...patch } });
   const setManual = (code: string, value: number | null) => {
@@ -215,7 +239,10 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
   const shoppingList = async () => {
     const text = [
       `Hilos para «${pattern.name}» (DMC):`,
-      ...toBuy.map((r) => `- DMC ${r.color.dmc.code}${r.color.dmc.name ? ` ${r.color.dmc.name}` : ''}${r.missing ? ` × ${r.missing}` : ''}`),
+      ...toBuy.map((r) => {
+        const c = r.sub?.dmc ?? r.color.dmc;
+        return `- DMC ${c.code}${c.name ? ` ${c.name}` : ''}${r.missing ? ` × ${r.missing}` : ''}${r.sub ? ` (en lugar de DMC ${r.color.dmc.code})` : ''}`;
+      }),
     ].join('\n');
     try {
       const how = await shareText('Lista de la compra', text);
@@ -253,6 +280,12 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
           </p>
         )}
         <p className="mt-2 text-xs text-muted">Revisa la lista: si algo no es del patrón, quítalo; si falta un color, añádelo abajo.</p>
+        {suggestions.size > 0 && [...suggestions.values()].some((s) => s.length) && (
+          <p className="mt-1 text-xs text-muted">
+            En los colores que no tienes te propongo los más parecidos de tus hilos. Los colores de la pantalla son aproximados: compáralos con las madejas antes de
+            decidir.
+          </p>
+        )}
       </section>
 
       <FabricCard pattern={pattern} settings={settings} onChange={onChange} setSettings={setSettings} />
@@ -304,12 +337,19 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
         ) : (
           <ul className="grid gap-2 md:grid-cols-2">
             {toBuy.map((r) => (
-              <ColorRow key={r.color.dmc.code} row={r} onRemove={() => toggle(r.color.dmc.code)} onStitches={(v) => setManual(r.color.dmc.code, v)}>
+              <ColorRow
+                key={r.color.dmc.code}
+                row={r}
+                onRemove={() => toggle(r.color.dmc.code)}
+                onStitches={(v) => setManual(r.color.dmc.code, v)}
+                onUndoSub={() => setSub(r.color.dmc.code, null)}
+                footer={!r.sub && suggestions.has(r.color.dmc.code) && <SubPicker options={suggestions.get(r.color.dmc.code)!} onPick={(code) => setSub(r.color.dmc.code, code)} />}
+              >
                 <button
                   className="btn-ghost border border-line px-2.5 py-1 text-xs"
                   title="Ya lo he comprado: suma una madeja a Mis hilos"
                   disabled={adjustDmc.isPending}
-                  onClick={() => adjustDmc.mutate({ code: r.color.dmc.code, delta: 1 })}
+                  onClick={() => adjustDmc.mutate({ code: r.sub?.dmc.code ?? r.color.dmc.code, delta: 1 })}
                 >
                   +1 comprado
                 </button>
@@ -326,7 +366,13 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
         ) : (
           <ul className="grid gap-2 md:grid-cols-2">
             {have.map((r) => (
-              <ColorRow key={r.color.dmc.code} row={r} onRemove={() => toggle(r.color.dmc.code)} onStitches={(v) => setManual(r.color.dmc.code, v)} />
+              <ColorRow
+                key={r.color.dmc.code}
+                row={r}
+                onRemove={() => toggle(r.color.dmc.code)}
+                onStitches={(v) => setManual(r.color.dmc.code, v)}
+                onUndoSub={() => setSub(r.color.dmc.code, null)}
+              />
             ))}
           </ul>
         )}
@@ -373,21 +419,25 @@ function ColorRow({
   row,
   onRemove,
   onStitches,
+  onUndoSub,
+  footer,
   children,
 }: {
   row: Row;
   onRemove: () => void;
   onStitches: (v: number | null) => void;
+  onUndoSub: () => void;
+  footer?: React.ReactNode;
   children?: React.ReactNode;
 }) {
-  const { color, stitches, need, have, missing } = row;
+  const { color, stitches, need, have, missing, sub } = row;
   const original = color.sources.find((s) => s.brand !== 'dmc');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const skeins = (n: number) => `${n} ${n === 1 ? 'madeja' : 'madejas'}`;
 
   return (
-    <li className="rounded-xl border border-line bg-card px-3 py-2">
+    <li className="min-w-0 rounded-xl border border-line bg-card px-3 py-2">
       <div className="flex items-center gap-3">
         <Swatch hex={color.dmc.hex} size={36} />
         <div className="min-w-0 flex-1">
@@ -451,11 +501,62 @@ function ColorRow({
           </button>
         )}
         {need != null && <span className="text-muted">→ necesitas {skeins(need)}</span>}
-        <span className="text-muted">· tienes {have}</span>
+        <span className="text-muted">
+          · tienes {have}
+          {sub && ` del ${sub.dmc.code}`}
+        </span>
         {missing != null && missing > 0 && <strong className="text-accent">· faltan {missing}</strong>}
         {missing === 0 && <span className="font-medium text-green-700">· suficiente ✓</span>}
       </div>
+
+      {sub && (
+        <div className="mt-2 ml-12 flex items-center gap-2 rounded-lg bg-accent-soft/30 px-2 py-1.5 text-sm">
+          <Swatch hex={sub.dmc.hex} size={24} />
+          <p className="min-w-0 flex-1 leading-tight">
+            Usarás <strong>DMC {sub.dmc.code}</strong>
+            <span className="block text-xs text-muted">
+              {sub.dmc.name}
+              {sub.deltaE != null && `${sub.dmc.name ? ' · ' : ''}${similarity(sub.deltaE)} (ΔE\u00a0${String(sub.deltaE).replace('.', ',')})`}
+            </span>
+          </p>
+          <button className="btn-ghost shrink-0 px-2 py-1 text-xs" onClick={onUndoSub}>
+            Deshacer
+          </button>
+        </div>
+      )}
+      {footer}
     </li>
+  );
+}
+
+/** Colores tuyos que pueden sustituir a uno que falta. */
+function SubPicker({ options, onPick }: { options: Substitute[]; onPick: (code: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!options.length) return <p className="mt-1.5 pl-12 text-xs text-muted">No tienes ningún color parecido.</p>;
+  const shown = open ? options : options.slice(0, 1);
+  return (
+    <div className="mt-2 ml-12 space-y-1">
+      {shown.map((o, i) => (
+        <div key={o.dmc.code} className="flex items-center gap-2 text-sm">
+          <Swatch hex={o.dmc.hex} size={24} />
+          <p className="min-w-0 flex-1 leading-tight">
+            {i === 0 && !open ? 'Tienes ' : ''}
+            <strong>DMC {o.dmc.code}</strong>
+            <span className="block text-xs text-muted">
+              {similarity(o.deltaE)} (ΔE{"\u00a0"}{String(o.deltaE).replace('.', ',')}) · {o.have} {o.have === 1 ? 'madeja' : 'madejas'}
+            </span>
+          </p>
+          <button className="btn-ghost shrink-0 border border-line px-2.5 py-1 text-xs" title={`Usar DMC ${o.dmc.code} en lugar de este color`} onClick={() => onPick(o.dmc.code)}>
+            Usar
+          </button>
+        </div>
+      ))}
+      {options.length > 1 && (
+        <button className="text-xs text-muted underline" onClick={() => setOpen(!open)}>
+          {open ? 'Ver menos' : `Ver ${options.length - 1} más`}
+        </button>
+      )}
+    </div>
   );
 }
 
