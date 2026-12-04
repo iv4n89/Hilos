@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type PatternColor } from '../api';
 import { ColorSearch } from '../components/ColorSearch';
 import { Empty, ErrorText, MethodBadge, Swatch } from '../components/ui';
@@ -7,6 +7,7 @@ import { shareText } from '../data/files';
 import { strip, type PublicColor } from '../core/catalog-index';
 import { catalog } from '../core/catalog';
 import { fabricFor } from '../core/fabric';
+import { decodeGrid, renderGrid, type PatternGrid } from '../core/preview';
 import { dmcDistance, similarity, substitutes, type Substitute } from '../core/substitute';
 import { DEFAULT_SKEIN_SETTINGS, neededSkeins, stitchesPerSkein, type SkeinSettings, type StitchType } from '../core/skeins';
 import { useInventoryMutations } from '../hooks';
@@ -79,12 +80,32 @@ const store = (s: Saved | null) => {
     /* sin almacenamiento: se pierde al cerrar */
   }
 };
+// La cuadrícula va aparte: es grande y, si no cabe, el resto del patrón se sigue guardando
+const GRID_KEY = 'hilos.pattern.grid.v1';
+const loadGrid = (): PatternGrid | null => {
+  try {
+    const raw = localStorage.getItem(GRID_KEY);
+    return raw ? (JSON.parse(raw) as PatternGrid) : null;
+  } catch {
+    return null;
+  }
+};
+const storeGrid = (g: PatternGrid | null) => {
+  try {
+    if (g) localStorage.setItem(GRID_KEY, JSON.stringify(g));
+    else localStorage.removeItem(GRID_KEY);
+  } catch {
+    /* no cabe: la vista previa dura hasta cerrar la app */
+  }
+};
 
 export function PatternPage() {
   const [pattern, setPattern] = useState<Saved | null>(load);
   const [notice, setNotice] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ page: number; total: number } | null>(null);
+  const [grid, setGrid] = useState<PatternGrid | null>(loadGrid);
   useEffect(() => store(pattern), [pattern]);
+  useEffect(() => storeGrid(grid), [grid]);
 
   const analyze = useMutation({
     mutationFn: async (file: File) => {
@@ -105,6 +126,7 @@ export function PatternPage() {
               ? `El PDF tiene ${result.pageCount} páginas: he leído las ${result.readPages} primeras y últimas.`
               : null,
       );
+      setGrid(result.grid);
       setPattern({
         name: file.name.replace(/\.pdf$/i, ''),
         pageCount: result.pageCount,
@@ -156,6 +178,7 @@ export function PatternPage() {
             className="btn-ghost"
             onClick={() => {
               setPattern(null);
+              setGrid(null);
               setNotice(null);
             }}
           >
@@ -168,7 +191,7 @@ export function PatternPage() {
       {notice && <p className="rounded-lg border border-line bg-card px-4 py-3 text-sm">{notice}</p>}
 
       {pattern ? (
-        <PatternResult pattern={pattern} onChange={setPattern} />
+        <PatternResult pattern={pattern} grid={grid} onChange={setPattern} />
       ) : (
         !analyze.isPending && (
           <Empty title="Ningún patrón abierto">
@@ -180,7 +203,7 @@ export function PatternPage() {
   );
 }
 
-function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Saved) => void }) {
+function PatternResult({ pattern, grid, onChange }: { pattern: Saved; grid: PatternGrid | null; onChange: (p: Saved) => void }) {
   const inventory = useQuery({ queryKey: ['inventory', '', 'all'], queryFn: () => api.inventory('', 'all') });
   const { adjustDmc } = useInventoryMutations();
   const [adding, setAdding] = useState('');
@@ -218,6 +241,17 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
   const taken = new Set([...rows.map((r) => r.color.dmc.code), ...rows.flatMap((r) => (r.sub ? [r.sub.dmc.code] : []))]);
   const suggestions = new Map<string, Substitute[]>();
   for (const r of toBuy) if (!r.sub && r.have === 0) suggestions.set(r.color.dmc.code, substitutes(cat, r.color.dmc.code, stock, taken, { limit: 4 }));
+  // Para probar en la vista previa: el mejor sustituto de cada color sin decidir, sin repetir ninguno
+  const trial: Record<string, string> = {};
+  const used = new Set(taken);
+  for (const [code, options] of suggestions) {
+    const o = options.find((x) => !used.has(x.dmc.code));
+    if (o) {
+      trial[code] = o.dmc.code;
+      used.add(o.dmc.code);
+    }
+  }
+  const chosen = Object.fromEntries(rows.flatMap((r) => (r.sub ? [[r.color.dmc.code, r.sub.dmc.code]] : [])));
   const setSub = (code: string, to: string | null) => {
     const next = { ...subs };
     if (to) next[code] = to;
@@ -341,6 +375,8 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
       </section>
 
       <ErrorText error={inventory.error} />
+
+      {grid && <PreviewCard grid={grid} chosen={chosen} trial={trial} onApply={() => onChange({ ...pattern, subs: { ...subs, ...trial } })} />}
 
       <section>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -577,6 +613,137 @@ function SubPicker({ options, onPick }: { options: Substitute[]; onPick: (code: 
         </button>
       )}
     </div>
+  );
+}
+
+type PreviewMode = 'original' | 'chosen' | 'trial';
+
+/** El patrón dibujado celda a celda, con los colores originales o con los sustitutos. */
+function PreviewCard({
+  grid,
+  chosen,
+  trial,
+  onApply,
+}: {
+  grid: PatternGrid;
+  /** sustitutos elegidos: DMC del patrón → DMC tuyo */
+  chosen: Record<string, string>;
+  /** sugerencias aún sin elegir */
+  trial: Record<string, string>;
+  onApply: () => void;
+}) {
+  const nChosen = Object.keys(chosen).length;
+  const nTrial = Object.keys(trial).length;
+  const [mode, setMode] = useState<PreviewMode>(nChosen ? 'chosen' : nTrial ? 'trial' : 'original');
+  const [highlight, setHighlight] = useState(false);
+  const [zoom, setZoom] = useState(false);
+  const [hold, setHold] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const cells = useMemo(() => decodeGrid(grid), [grid]);
+  const cat = catalog();
+
+  const effective: PreviewMode = hold ? 'original' : mode === 'trial' && !nTrial ? (nChosen ? 'chosen' : 'original') : mode === 'chosen' && !nChosen ? 'original' : mode;
+  const map: Record<string, string> = effective === 'original' ? {} : effective === 'chosen' ? chosen : { ...chosen, ...trial };
+  const key = JSON.stringify(map);
+  const changes = Object.entries(map).filter(([from]) => grid.palette.includes(from));
+
+  useEffect(() => {
+    const el = canvas.current;
+    const ctx = el?.getContext('2d');
+    if (!el || !ctx) return;
+    const m = JSON.parse(key) as Record<string, string>;
+    const px = renderGrid(grid, cells, (code) => ({ hex: cat.find('dmc', m[code] ?? code)?.hex ?? null, changed: code in m }), {
+      highlight: highlight && Object.keys(m).length > 0,
+    });
+    ctx.putImageData(new ImageData(px, grid.w, grid.h), 0, 0);
+  }, [grid, cells, key, highlight, cat]);
+
+  const tab = (m: PreviewMode, label: string, disabled = false) => (
+    <button
+      className={`rounded-full px-3 py-1 text-sm ${mode === m ? 'bg-ink text-card' : 'border border-line text-muted'} disabled:opacity-40`}
+      disabled={disabled}
+      aria-pressed={mode === m}
+      onClick={() => setMode(m)}
+    >
+      {label}
+    </button>
+  );
+  const hexOf = (code: string) => cat.find('dmc', code)?.hex ?? null;
+
+  return (
+    <section className="rounded-2xl border border-line bg-card p-4">
+      <h2 className="font-display text-lg">Vista previa</h2>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {tab('original', 'Original')}
+        {tab('chosen', `Tus cambios${nChosen ? ` (${nChosen})` : ''}`, !nChosen)}
+        {tab('trial', `Con sugerencias${nTrial ? ` (+${nTrial})` : ''}`, !nTrial)}
+      </div>
+
+      <div className={`mt-3 rounded-lg border border-line ${zoom ? 'max-h-[70vh] overflow-auto' : ''}`}>
+        <canvas
+          ref={canvas}
+          width={grid.w}
+          height={grid.h}
+          aria-label="Vista previa del patrón"
+          className="block"
+          style={{
+            width: zoom ? grid.w * 4 : '100%',
+            maxWidth: zoom ? 'none' : grid.w * 6,
+            imageRendering: zoom || grid.w < 300 ? 'pixelated' : 'auto',
+          }}
+        />
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          className="btn-ghost select-none border border-line px-3 py-1 text-sm"
+          style={{ touchAction: 'none' }}
+          disabled={effective === 'original' && !hold}
+          onPointerDown={() => setHold(true)}
+          onPointerUp={() => setHold(false)}
+          onPointerLeave={() => setHold(false)}
+          onPointerCancel={() => setHold(false)}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {hold ? 'Viendo el original…' : 'Mantén para ver el original'}
+        </button>
+        <label className="flex items-center gap-1.5 text-sm text-muted">
+          <input type="checkbox" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} /> Resaltar cambios
+        </label>
+        <label className="flex items-center gap-1.5 text-sm text-muted">
+          <input type="checkbox" checked={zoom} onChange={(e) => setZoom(e.target.checked)} /> Ampliar
+        </label>
+      </div>
+
+      {effective !== 'original' && changes.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+          {changes.map(([from, to]) => (
+            <li key={from} className="flex items-center gap-1.5">
+              <Swatch hex={hexOf(from)} size={18} />
+              <span className="tabular-nums">{from}</span>
+              <span className="text-muted">→</span>
+              <Swatch hex={hexOf(to)} size={18} />
+              <span className="tabular-nums">{to}</span>
+              {!(from in chosen) && <span className="text-xs text-muted">(sugerido)</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {effective === 'trial' && (
+        <button
+          className="btn-primary mt-3 text-sm"
+          onClick={() => {
+            onApply();
+            setMode('chosen');
+          }}
+        >
+          Usar {nTrial === 1 ? 'esta sugerencia' : `las ${nTrial} sugerencias`}
+        </button>
+      )}
+      <p className="mt-3 text-xs text-muted">
+        Cada cuadrito es un punto, con el color de pantalla de su DMC (aproximado). No incluye medios puntos ni pespuntes si van aparte.
+      </p>
+    </section>
   );
 }
 

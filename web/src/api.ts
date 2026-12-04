@@ -4,6 +4,7 @@ import { catalog } from './core/catalog';
 import { strip } from './core/catalog-index';
 import { normalizeHex } from './core/color-math';
 import { Inventory, parseBackup, type AddInput, type Filter } from './core/inventory';
+import { gridToDmc } from './core/preview';
 import { countChart } from './core/chart';
 import { findPatternColors, toDmcColors } from './core/pattern';
 import { loadInventory, saveInventory } from './data/storage';
@@ -89,19 +90,21 @@ export const api = {
     let chart: { total: number; pages: number; approximate: boolean } | null = null;
     let size: { w: number; h: number; source: 'text' | 'chart' } | null = found.hints.size ? { ...found.hints.size, source: 'text' } : null;
     const missing = found.threads.filter((t) => t.stitches == null && t.skeins == null);
-    if ((missing.length || !size) && text.complete) {
-      const count = countChart(text.pages, found.symbols);
-      if (count && missing.length) {
-        for (const t of missing) {
-          const n = count.byThread.get(`${t.brand}|${t.code}`);
-          if (n) Object.assign(t, { stitches: n, counted: true });
-        }
-        chart = { total: count.total, pages: count.pages, approximate: count.pagesWithoutGrid > 0 || count.conflicts > 0 };
+    // la cuadrícula se lee siempre que se pueda: además de contar, sirve para la vista previa
+    const count = text.complete ? countChart(text.pages, found.symbols) : null;
+    if (count && missing.length) {
+      for (const t of missing) {
+        const n = count.byThread.get(`${t.brand}|${t.code}`);
+        if (n) Object.assign(t, { stitches: n, counted: true });
       }
-      if (!size && count?.size) size = { ...count.size, source: 'chart' };
+      chart = { total: count.total, pages: count.pages, approximate: count.pagesWithoutGrid > 0 || count.conflicts > 0 };
     }
+    if (!size && count?.size) size = { ...count.size, source: 'chart' };
+    const colors = toDmcColors(found.threads, cat);
+    const toDmc = new Map(colors.flatMap((c) => c.sources.map((t) => [`${t.brand}|${t.code}`, c.dmc.code] as const)));
     return {
-      colors: toDmcColors(found.threads, cat),
+      colors,
+      grid: count?.grid ? gridToDmc(count.grid, toDmc) : null,
       hints: found.hints,
       chart,
       size,

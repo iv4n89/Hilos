@@ -23,6 +23,16 @@ export interface ChartCount {
   unknown: number;
   /** ancho × alto de la cuadrícula en puntos (de la primera a la última celda bordada) */
   size: { w: number; h: number } | null;
+  /** la cuadrícula entera, para dibujarla: data[fila * w + columna] = índice en threads + 1 (0 = vacía) */
+  grid: ChartGrid | null;
+}
+
+export interface ChartGrid {
+  w: number;
+  h: number;
+  /** «marca|código» de cada índice */
+  threads: string[];
+  data: Uint16Array;
 }
 
 interface Cell {
@@ -113,7 +123,7 @@ export function countChart(pages: TextPiece[][], legend: LegendSymbol[]): ChartC
   });
   for (const [font, t] of tally) if (t.known / t.all >= 0.9) fonts.add(font);
 
-  const result: ChartCount = { byThread: new Map(), total: 0, pages: 0, pagesWithoutGrid: 0, conflicts: 0, unknown: 0, size: null };
+  const result: ChartCount = { byThread: new Map(), total: 0, pages: 0, pagesWithoutGrid: 0, conflicts: 0, unknown: 0, size: null, grid: null };
   const add = (c: { ch: string; font: string }, n = 1) => {
     const t = threadOf(c);
     if (!t) {
@@ -177,7 +187,26 @@ export function countChart(pages: TextPiece[][], legend: LegendSymbol[]): ChartC
         const [x, y] = k.split(',').map(Number);
         [x0, x1, y0, y1] = [Math.min(x0, x), Math.max(x1, x), Math.min(y0, y), Math.max(y1, y)];
       }
-      result.size = { w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      const w = x1 - x0 + 1;
+      const h = y1 - y0 + 1;
+      result.size = { w, h };
+      if (w * h <= 4_000_000) {
+        const threads: string[] = [];
+        const index = new Map<string, number>();
+        const data = new Uint16Array(w * h);
+        for (const [k, c] of grid) {
+          const t = threadOf(c);
+          if (!t) continue;
+          let i = index.get(t);
+          if (i === undefined) {
+            i = threads.push(t);
+            index.set(t, i);
+          }
+          const [x, y] = k.split(',').map(Number);
+          data[(y - y0) * w + (x - x0)] = i;
+        }
+        result.grid = { w, h, threads, data };
+      }
     }
   }
   return result.total > 0 ? result : null;

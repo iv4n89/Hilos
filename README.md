@@ -18,7 +18,8 @@ referencia original (marca + número).
   cuadrícula** (patrones con símbolos de texto, como los «compatibles con Pattern Keeper»), sin contar dos veces las filas
   que se repiten entre páginas. También puedes escribir los puntos a mano. Además calcula la **tela**: cuánto mide el
   bordado y qué trozo comprar (con margen para enmarcar) según el tamaño del diseño, que lee del patrón o mide en la cuadrícula. Para los colores que no tienes te
-  propone **sustitutos de tus hilos** (los más parecidos por ΔE, sin repetir un color que ya usa el patrón). Necesita un PDF con texto; los escaneos no se
+  propone **sustitutos de tus hilos** (los más parecidos por ΔE, sin repetir un color que ya usa el patrón) y una
+  **vista previa** del diseño, dibujado punto a punto, para compararlo con los colores originales, los que has elegido o las sugerencias. Necesita un PDF con texto; los escaneos no se
   pueden leer.
 - **Otras marcas**: si la marca no está en el catálogo (Sullivans, Venus…), indicas su color y se asigna el DMC más parecido.
 - **Copias**: exporta una copia (.json) o un CSV con el menú Compartir de Android (Drive, Archivos, correo…) y restáurala cuando quieras.
