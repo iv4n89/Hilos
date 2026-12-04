@@ -15,6 +15,8 @@ interface Saved {
   settings?: SkeinSettings;
   /** puntos escritos a mano por color DMC */
   manual?: Record<string, number>;
+  /** resumen del conteo de la cuadrícula, si se hizo */
+  chart?: { total: number; pages: number; approximate: boolean } | null;
 }
 
 const FABRICS = [
@@ -56,10 +58,18 @@ const store = (s: Saved | null) => {
 export function PatternPage() {
   const [pattern, setPattern] = useState<Saved | null>(load);
   const [notice, setNotice] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ page: number; total: number } | null>(null);
   useEffect(() => store(pattern), [pattern]);
 
   const analyze = useMutation({
-    mutationFn: async (file: File) => ({ file, result: await api.analyzePattern(await file.arrayBuffer()) }),
+    mutationFn: async (file: File) => {
+      setProgress(null);
+      // un respiro para que se pinte «Leyendo…» antes del trabajo pesado
+      await new Promise((r) => setTimeout(r, 30));
+      const result = await api.analyzePattern(await file.arrayBuffer(), (page, total) => setProgress({ page, total }));
+      return { file, result };
+    },
+    onSettled: () => setProgress(null),
     onSuccess: ({ file, result }) => {
       setNotice(
         result.noText
@@ -76,6 +86,7 @@ export function PatternPage() {
         colors: result.colors,
         excluded: [],
         manual: {},
+        chart: result.chart,
         settings: {
           ...DEFAULT_SKEIN_SETTINGS,
           fabricCount: result.hints.fabricCount ?? DEFAULT_SKEIN_SETTINGS.fabricCount,
@@ -96,7 +107,13 @@ export function PatternPage() {
 
       <section className="flex flex-wrap items-center gap-3">
         <label className={`btn-primary cursor-pointer ${analyze.isPending ? 'pointer-events-none opacity-60' : ''}`}>
-          {analyze.isPending ? 'Leyendo el patrón…' : pattern ? 'Abrir otro PDF' : 'Abrir PDF del patrón'}
+          {analyze.isPending
+            ? progress && progress.page < progress.total
+              ? `Leyendo página ${progress.page} de ${progress.total}…`
+              : 'Buscando colores y contando puntos…'
+            : pattern
+              ? 'Abrir otro PDF'
+              : 'Abrir PDF del patrón'}
           <input
             type="file"
             accept="application/pdf,.pdf"
@@ -213,6 +230,13 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
             </>
           )}
         </p>
+        {pattern.chart && (
+          <p className="mt-1 text-sm text-muted">
+            La leyenda no traía los puntos, así que los he contado en la cuadrícula: {fmt(pattern.chart.total)} puntos en {pattern.chart.pages}{' '}
+            {pattern.chart.pages === 1 ? 'página' : 'páginas'}.
+            {pattern.chart.approximate && ' En alguna página no he podido situar la cuadrícula, así que el conteo es aproximado.'}
+          </p>
+        )}
         {unknown > 0 && (
           <p className="mt-1 text-sm text-muted">
             {unknown === active.length ? 'La leyenda no trae puntos: ' : `${unknown} ${unknown === 1 ? 'color no tiene' : 'colores no tienen'} puntos en la leyenda: `}
@@ -418,7 +442,11 @@ function ColorRow({
               setEditing(true);
             }}
           >
-            {stitches != null ? `${fmt(stitches)} puntos${row.manual ? ' ✎' : ''}` : color.skeins != null ? 'según la leyenda' : 'puntos?'}
+            {stitches != null
+              ? `${fmt(stitches)} puntos${row.manual ? ' ✎' : color.counted ? ' (contados)' : ''}`
+              : color.skeins != null
+                ? 'según la leyenda'
+                : 'puntos?'}
           </button>
         )}
         {need != null && <span className="text-muted">→ necesitas {skeins(need)}</span>}

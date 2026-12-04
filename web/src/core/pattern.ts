@@ -8,6 +8,8 @@ export interface TextPiece {
   y: number;
   width: number;
   height: number;
+  /** fuente del PDF: los símbolos de la cuadrícula suelen ir en una fuente propia */
+  font?: string;
 }
 
 export interface PatternThread {
@@ -22,6 +24,21 @@ export interface PatternThread {
   stitches?: number;
   /** madejas según la leyenda, si las trae */
   skeins?: number;
+  /** símbolo del color en la cuadrícula */
+  symbol?: string;
+  /** los puntos salen de contar la cuadrícula, no de la leyenda */
+  counted?: boolean;
+}
+
+/** Símbolo de la leyenda con su trozo de texto (para no contarlo como punto). */
+export interface LegendSymbol {
+  symbol: string;
+  font?: string;
+  /** fuente del código del hilo en esa fila: si coincide, el «símbolo» es texto normal */
+  codeFont?: string;
+  brand: string;
+  code: string;
+  piece: TextPiece;
 }
 
 export interface PatternColor {
@@ -34,6 +51,8 @@ export interface PatternColor {
   stitches: number | null;
   /** madejas que indica la leyenda (null si no las trae) */
   skeins: number | null;
+  /** los puntos se han contado en la cuadrícula */
+  counted?: boolean;
 }
 
 /** Tela y hebras que menciona el patrón, para proponerlas en el cálculo de madejas. */
@@ -46,6 +65,8 @@ interface Token {
   text: string;
   x: number;
   xEnd: number;
+  font?: string;
+  piece: TextPiece;
 }
 
 interface Line {
@@ -76,10 +97,13 @@ const BRAND_WORDS: Record<string, string> = {
 /** Cabeceras de la columna de número de puntos y de madejas. */
 const STITCH_WORDS = new Set(['stitches', 'stitch', 'sts', 'puntos', 'puntadas', 'count', 'cruces', 'crosses', 'x-stitches']);
 const SKEIN_WORDS = new Set(['skeins', 'skein', 'madejas', 'madeja', 'sk']);
-const NUMBER_WORDS = new Set(['number', 'no', 'nº', 'n°', 'num', 'code', 'código', 'codigo', 'floss', 'color', 'colour', 'colours', 'colors', 'hilo', 'hilos', 'ref', 'mouliné', 'mouline', 'thread', 'threads']);
+const NUMBER_WORDS = new Set(['number', 'no', 'nº', 'n°', 'num', 'code', 'código', 'codigo', 'ref']);
+/** Solo valen como columna del número si la cabecera no tiene otra más clara (a veces son la del nombre). */
+const WEAK_NUMBER_WORDS = new Set(['floss', 'color', 'colour', 'colours', 'colors', 'hilo', 'hilos', 'mouliné', 'mouline', 'thread', 'threads']);
 /** Otras palabras típicas de una leyenda, para confirmar que una línea es su cabecera. */
 const LEGEND_WORDS = new Set(['symbol', 'symbols', 'símbolo', 'simbolo', 'name', 'nombre', 'description', 'descripción', 'descripcion', 'stitches', 'puntadas', 'puntos', 'strands', 'hebras', 'skeins', 'madejas', 'key', 'leyenda', 'legend', 'sym', 'type', 'tipo']);
 
+const WITH_COUNT = /(?:^|\s)([A-Za-z]?\d{1,5}[A-Za-z]?|Blanc|Ecru|B5200|White)\s+\((\d[\d.,]*)\s*(?:ct|sts|stitches|pts|puntos)\)/gi;
 const INLINE = /\b(DMC|Anchor|Madeira|Luca-?S|Cosmo|Ariadna)\s*(?:n[º°o]\.?|#)?\s*([A-Za-z]?\d{1,5}[A-Za-z]?|Blanc|Ecru|B5200|White)\b/gi;
 
 const clean = (s: string) => s.toLowerCase().replace(/[.:,;()[\]]/g, '').trim();
@@ -113,7 +137,7 @@ export function toLines(pages: TextPiece[][]): Line[] {
         let m: RegExpExecArray | null;
         while ((m = re.exec(p.str))) {
           const x = p.x + (p.width * m.index) / total;
-          tokens.push({ text: m[0], x, xEnd: x + (p.width * m[0].length) / total });
+          tokens.push({ text: m[0], x, xEnd: x + (p.width * m[0].length) / total, font: p.font, piece: p });
         }
       }
       lines.push({ page: idx + 1, y: g[0].y, tokens, text: tokens.map((t) => t.text).join(' ') });
@@ -126,22 +150,27 @@ export function toLines(pages: TextPiece[][]): Line[] {
 export function findPatternColors(
   pages: TextPiece[][],
   cat: CatalogIndex,
-): { colors: PatternColor[]; threads: PatternThread[]; docBrand: string; hints: PatternHints } {
+): { colors: PatternColor[]; threads: PatternThread[]; docBrand: string; hints: PatternHints; symbols: LegendSymbol[] } {
   const lines = toLines(pages);
   const docBrand = guessDocBrand(lines);
   const threads: PatternThread[] = [];
+  const symbols: LegendSymbol[] = [];
   const seen = new Set<string>();
-  const push = (t: PatternThread) => {
+  const push = (t: PatternThread, line?: Line, codeTok?: Token | null) => {
     const k = `${t.brand}|${t.code}`;
+    // símbolo: la palabra de un solo carácter justo antes del código (o de «DMC 310»)
+    const sym = line && codeTok ? symbolBefore(line, codeTok) : null;
+    if (sym) symbols.push({ symbol: sym.text, font: sym.font, codeFont: codeTok!.font, brand: t.brand, code: t.code, piece: sym.piece });
     if (seen.has(k)) {
-      // el mismo hilo en otra tabla (p. ej. medios puntos): se suman sus puntos
+      // el mismo hilo en otra tabla (p. ej. medios puntos o la de longitudes): se suman sus puntos
       const prev = threads.find((x) => `${x.brand}|${x.code}` === k)!;
       if (t.stitches != null) prev.stitches = (prev.stitches ?? 0) + t.stitches;
       if (t.skeins != null) prev.skeins = Math.max(prev.skeins ?? 0, t.skeins);
+      if (!prev.symbol && sym) prev.symbol = sym.text;
       return;
     }
     seen.add(k);
-    threads.push(t);
+    threads.push(sym ? { ...t, symbol: sym.text } : t);
   };
 
   const lookup = (brand: string, raw: string) => {
@@ -171,6 +200,12 @@ export function findPatternColors(
       continue;
     }
 
+    // Las filas de la cuadrícula (casi todo símbolos sueltos) no son leyenda
+    if (isChartRow(line)) {
+      columns = []; // y si había una tabla abierta, ya ha terminado
+      continue;
+    }
+
     let hit = false;
     // 2. Fila bajo una cabecera: el código que cae en la columna de la marca
     if (columns.length) {
@@ -179,10 +214,10 @@ export function findPatternColors(
       const hits = columns.flatMap((col) => {
         const tok = nearestToken(line.tokens, col);
         const c = tok && lookup(col.brand, tok.text);
-        return c ? [{ c, col }] : [];
+        return c ? [{ c, col, tok }] : [];
       });
       const brand = hits.some((h) => h.c.brand === 'dmc') ? 'dmc' : hits[0]?.c.brand;
-      for (const { c, col } of hits.filter((h) => h.c.brand === brand)) {
+      for (const { c, col, tok } of hits.filter((h) => h.c.brand === brand)) {
         const stitches = readNumber(line.tokens, ownColumn(col, stitchCols, columns), true);
         const skeins = readNumber(line.tokens, ownColumn(col, skeinCols, columns), false);
         push({
@@ -193,7 +228,7 @@ export function findPatternColors(
           how: 'column',
           ...(stitches != null ? { stitches } : {}),
           ...(skeins != null ? { skeins } : {}),
-        });
+        }, line, tok);
         hit = true;
       }
       if (!hit && ++misses >= 6) columns = [];
@@ -201,12 +236,25 @@ export function findPatternColors(
     }
 
     // 3. «DMC 310», «Anchor 403»… dentro del texto
+    const at = tokenAt(line);
     for (const m of line.text.matchAll(INLINE)) {
       const brand = BRAND_WORDS[clean(m[1]).replace('luca-s', 'lucas')] ?? 'dmc';
       const c = lookup(brand, m[2]);
       if (c) {
-        push({ brand: c.brand, code: c.code, page: line.page, line: line.text, how: 'inline' });
+        push({ brand: c.brand, code: c.code, page: line.page, line: line.text, how: 'inline' }, line, at(m.index));
         hit = true;
+      }
+    }
+
+    // 3b. «310 (12502 ct)»: código seguido de sus puntos entre paréntesis
+    if (!hit) {
+      for (const m of line.text.matchAll(WITH_COUNT)) {
+        const c = lookup(docBrand, m[1]);
+        const stitches = Number(m[2].replace(/[.,]/g, ''));
+        if (c && stitches > 0) {
+          push({ brand: c.brand, code: c.code, page: line.page, line: line.text, how: 'inline', stitches }, line, at(m.index + m[0].indexOf(m[1])));
+          hit = true;
+        }
       }
     }
 
@@ -217,7 +265,35 @@ export function findPatternColors(
     }
   }
 
-  return { colors: toDmcColors(threads, cat), threads, docBrand, hints: guessHints(lines) };
+  return { colors: toDmcColors(threads, cat), threads, docBrand, hints: guessHints(lines), symbols };
+}
+
+function isChartRow(line: Line) {
+  if (line.tokens.length > 40) return true;
+  const singles = line.tokens.filter((t) => [...t.text].length === 1).length;
+  return singles >= 8 && singles >= line.tokens.length * 0.7;
+}
+
+/** Busca el token que empieza en una posición del texto de la línea. */
+function tokenAt(line: Line) {
+  const starts: number[] = [];
+  let pos = 0;
+  for (const t of line.tokens) {
+    starts.push(pos);
+    pos += t.text.length + 1;
+  }
+  return (index: number | undefined) => {
+    const i = starts.indexOf(index ?? -1);
+    return i >= 0 ? line.tokens[i] : null;
+  };
+}
+
+/** El símbolo de una fila de la leyenda: palabra de un solo carácter justo antes del código. */
+function symbolBefore(line: Line, codeTok: Token): Token | null {
+  const i = line.tokens.indexOf(codeTok);
+  const prev = i > 0 ? line.tokens[i - 1] : null;
+  if (!prev || [...prev.text].length !== 1) return null;
+  return prev;
 }
 
 type Column = { brand: string; x: number; xEnd: number };
@@ -252,24 +328,21 @@ function readNumber(tokens: Token[], col: Column | null, integer: boolean): numb
 
 /** «Aida 14», «14 count», «16ct», «2 strands», «2 hebras»… */
 function guessHints(lines: Line[]): PatternHints {
-  let fabricCount: number | null = null;
+  // Solo se propone la tela si el patrón menciona una sola (muchos listan tamaños para varias)
+  const fabrics = new Set<number>();
   let strands: number | null = null;
   for (const l of lines) {
     const t = l.text;
-    if (fabricCount == null) {
-      const m = t.match(/\b(1[1-8]|2[0-5]|28|32|36|40)\s*-?\s*(?:ct|count|cuentas|hilos)\b/i) ?? t.match(/\baida\s*(1[1-8]|20)\b/i);
-      if (m) {
-        const n = Number(m[1]);
-        fabricCount = n >= 28 ? n / 2 : n; // lino 28 sobre 2 hilos = 14
-      }
+    for (const m of t.matchAll(/\b(1[1-8]|2[0-5]|28|32|36|40)\s*-?\s*(?:ct|count|cuentas)\b|\baida\s*(1[1-8]|20)\b/gi)) {
+      const n = Number(m[1] ?? m[2]);
+      fabrics.add(n >= 28 ? n / 2 : n); // lino 28 sobre 2 hilos = 14
     }
     if (strands == null) {
       const m = t.match(/\b([1-4])\s*(?:strands?|hebras?|hilos? de mouliné)\b/i);
       if (m) strands = Number(m[1]);
     }
-    if (fabricCount != null && strands != null) break;
   }
-  return { fabricCount, strands };
+  return { fabricCount: fabrics.size === 1 ? [...fabrics][0] : null, strands };
 }
 
 function guessDocBrand(lines: Line[]): string {
@@ -288,8 +361,10 @@ function headerColumns(line: Line, docBrand: string): { cols: Column[]; stitchCo
   const none = { cols: [], stitchCols: [], skeinCols: [] };
   const words = line.tokens.map((t) => clean(t.text));
   if (words.length < 2 || words.length > 16) return none;
-  // números en la línea: una fila de datos, no una cabecera
-  if (line.tokens.some((t) => /^\d{2,}$/.test(t.text))) return none;
+  // muchos números, o alguno largo: una fila de datos, no una cabecera
+  // («Stitches 14 ct aida 18 ct aida» sí puede serlo)
+  const numbers = line.tokens.filter((t) => /^\d+([.,]\d+)?$/.test(t.text));
+  if (numbers.some((t) => /^\d{3,}/.test(t.text)) || numbers.length * 3 > line.tokens.length) return none;
   const stitchCols = line.tokens.filter((_, i) => STITCH_WORDS.has(words[i])).map((t) => ({ brand: '', x: t.x, xEnd: t.xEnd }));
   const skeinCols = line.tokens.filter((_, i) => SKEIN_WORDS.has(words[i])).map((t) => ({ brand: '', x: t.x, xEnd: t.xEnd }));
   const legend = words.some((w) => LEGEND_WORDS.has(w));
@@ -302,6 +377,9 @@ function headerColumns(line: Line, docBrand: string): { cols: Column[]; stitchCo
     if (brand && !(w === 'coats' && words[i - 1] === 'j&p')) cols.push({ brand, x: t.x, xEnd: t.xEnd });
     else if (legend && NUMBER_WORDS.has(w)) cols.push({ brand: docBrand, x: t.x, xEnd: t.xEnd });
   });
+  if (!cols.length && legend) {
+    line.tokens.forEach((t, i) => WEAK_NUMBER_WORDS.has(words[i]) && cols.push({ brand: docBrand, x: t.x, xEnd: t.xEnd }));
+  }
   // una cabecera con marcas necesita otra palabra de leyenda o al menos dos columnas de marca
   if (!cols.length) return none;
   const brandCols = cols.filter((c) => c.brand);
@@ -361,6 +439,7 @@ export function toDmcColors(threads: PatternThread[], cat: CatalogIndex): Patter
       skeins: null,
     };
     entry.sources.push(t);
+    if (t.counted) entry.counted = true;
     if (t.stitches != null) entry.stitches = (entry.stitches ?? 0) + t.stitches;
     if (t.skeins != null) entry.skeins = (entry.skeins ?? 0) + t.skeins;
     out.set(dmc.code, entry);

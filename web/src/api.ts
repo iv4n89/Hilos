@@ -4,6 +4,7 @@ import { catalog } from './core/catalog';
 import { strip } from './core/catalog-index';
 import { normalizeHex } from './core/color-math';
 import { Inventory, parseBackup, type AddInput, type Filter } from './core/inventory';
+import { countChart } from './core/chart';
 import { findPatternColors, toDmcColors } from './core/pattern';
 import { loadInventory, saveInventory } from './data/storage';
 
@@ -77,12 +78,33 @@ export const api = {
   update: (id: number, data: { quantity?: number; notes?: string; dmcCode?: string }) => mutate((inv) => inv.update(id, data)),
   remove: (id: number) => mutate((inv) => inv.remove(id)),
 
-  /** Lee un patrón en PDF y devuelve los colores DMC de su leyenda. */
-  analyzePattern: async (file: ArrayBuffer) => {
+  /** Lee un patrón en PDF y devuelve los colores DMC de su leyenda (y sus puntos). */
+  analyzePattern: async (file: ArrayBuffer, onProgress?: (page: number, total: number) => void) => {
     const { readPdfText } = await import('./data/pdf');
-    const text = await readPdfText(file);
-    const found = findPatternColors(text.pages, catalog());
-    return { ...found, pageCount: text.pageCount, readPages: text.readPages.length, noText: text.noText };
+    const text = await readPdfText(file, onProgress);
+    const cat = catalog();
+    const found = findPatternColors(text.pages, cat);
+    // Si la leyenda no trae los puntos de todos los colores, se cuentan en la cuadrícula
+    let chart: { total: number; pages: number; approximate: boolean } | null = null;
+    const missing = found.threads.filter((t) => t.stitches == null && t.skeins == null);
+    if (missing.length && text.complete) {
+      const count = countChart(text.pages, found.symbols);
+      if (count) {
+        for (const t of missing) {
+          const n = count.byThread.get(`${t.brand}|${t.code}`);
+          if (n) Object.assign(t, { stitches: n, counted: true });
+        }
+        chart = { total: count.total, pages: count.pages, approximate: count.pagesWithoutGrid > 0 || count.conflicts > 0 };
+      }
+    }
+    return {
+      colors: toDmcColors(found.threads, cat),
+      hints: found.hints,
+      chart,
+      pageCount: text.pageCount,
+      readPages: text.readPages.length,
+      noText: text.noText,
+    };
   },
   /** Color DMC añadido a mano a la lista de un patrón. */
   patternColor: async (dmcCode: string) => toDmcColors([{ brand: 'dmc', code: dmcCode, page: 0, line: '', how: 'inline' }], catalog())[0] ?? null,

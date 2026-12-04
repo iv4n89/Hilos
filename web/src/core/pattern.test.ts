@@ -105,4 +105,34 @@ describe('leyenda de un patrón', () => {
     const r = findPatternColors([p1, p2], cat);
     expect(r.colors.map((c) => c.dmc.code).sort()).toEqual(['310', '517']);
   });
+
+  it('códigos con sus puntos entre paréntesis: «310 (12502 ct)»', () => {
+    const p = page([
+      [['Color Table (DMC)', 100]],
+      [['Cross Stitch', 100]],
+      [['310 (12502 ct)', 150], ['471 (1,248 ct)', 280]],
+      [['939 (1097 ct)', 150]],
+    ]);
+    const st = Object.fromEntries(findPatternColors([p], cat).colors.map((c) => [c.dmc.code, c.stitches]));
+    expect(st).toEqual({ '310': 12502, '471': 1248, '939': 1097 });
+  });
+
+  it('cabecera en dos líneas con tamaños de tela y la columna «Colour» como nombre', () => {
+    const p = page([
+      [['Sym', 40], ['N°', 100], ['Colour', 130], ['Name', 170]],
+      [['!', 40], ['1', 100], ['White', 130], ['Tin', 170]],
+      [['Thread', 30], ['Description', 64], ['N° of', 315]],
+      [['DMC', 30], ['US names', 64], ['Stitches', 315], ['14', 360], ['ct', 373], ['aida', 386]],
+      [['1', 30], ['White Tin', 64], ['1081', 315], ['5.4', 365]],
+    ]);
+    const r = findPatternColors([p], cat);
+    expect(r.colors.map((c) => [c.dmc.code, c.stitches])).toEqual([['1', 1081]]);
+  });
+
+  it('solo propone la tela si el patrón menciona una', () => {
+    const one = page([[['Fabric: 16 count Aida', 50]], [['DMC 310', 50]]]);
+    const many = page([[['14 ct 120x80 stitches', 50]], [['18 ct 120x80 stitches', 50]], [['DMC 310', 50]]]);
+    expect(findPatternColors([one], cat).hints.fabricCount).toBe(16);
+    expect(findPatternColors([many], cat).hints.fabricCount).toBeNull();
+  });
 });
