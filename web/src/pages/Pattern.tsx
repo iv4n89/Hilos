@@ -25,6 +25,8 @@ interface Saved {
   size?: { w: number; h: number; source: 'text' | 'chart' | 'manual' } | null;
   /** margen de tela por lado, en cm */
   frameMargin?: number;
+  /** tela elegida en la lista (varias pueden tener la misma cuenta, como Aida 25 y lino 25 sobre 1) */
+  fabricName?: string;
   /** colores sustituidos por otro que ya tienes: DMC del patrón → DMC que usarás */
   subs?: Record<string, string>;
 }
@@ -37,7 +39,8 @@ const FABRICS = [
   { label: 'Aida 18 · lino 36 (sobre 2)', count: 18 },
   { label: 'Aida 20 · lino 40 (sobre 2)', count: 20 },
   { label: 'Aida 22', count: 22 },
-  { label: 'Aida 25 · lino 50 (sobre 2) · lino 25 (sobre 1)', count: 25 },
+  { label: 'Aida 25 · lino 50 (sobre 2)', count: 25 },
+  { label: 'Lino 25 (sobre 1)', count: 25, petit: true },
   { label: 'Lino 28 (sobre 1)', count: 28, petit: true },
   { label: 'Gasa de seda 30', count: 30, petit: true },
   { label: 'Lino 32 (sobre 1)', count: 32, petit: true },
@@ -295,7 +298,7 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
         )}
       </section>
 
-      <FabricCard pattern={pattern} settings={settings} onChange={onChange} setSettings={setSettings} />
+      <FabricCard pattern={pattern} settings={settings} onChange={onChange} />
 
       <section className="rounded-2xl border border-line bg-card p-4">
         <h2 className="font-display text-lg">Madejas</h2>
@@ -578,12 +581,13 @@ function SubPicker({ options, onPick }: { options: Substitute[]; onPick: (code: 
 }
 
 /** Tela por puntos por pulgada, con una cuenta libre para telas que no están en la lista. */
-function FabricSelect({ value, onChange }: { value: number; onChange: (count: number) => void }) {
+function FabricSelect({ value, name, onChange }: { value: number; name?: string; onChange: (count: number, name?: string) => void }) {
   const known = FABRICS.some((f) => f.count === value);
+  const selected = FABRICS.find((f) => f.count === value && f.label === name) ?? FABRICS.find((f) => f.count === value);
   const [custom, setCustom] = useState(!known);
   const [draft, setDraft] = useState(known ? '' : String(value));
   const option = (f: (typeof FABRICS)[number]) => (
-    <option key={f.count} value={f.count}>
+    <option key={f.label} value={f.label}>
       {f.label}
     </option>
   );
@@ -591,14 +595,15 @@ function FabricSelect({ value, onChange }: { value: number; onChange: (count: nu
     <>
       <select
         className="field"
-        value={custom ? 'otra' : value}
+        value={custom || !selected ? 'otra' : selected.label}
         onChange={(e) => {
           if (e.target.value === 'otra') {
             setCustom(true);
             setDraft(String(value));
           } else {
             setCustom(false);
-            onChange(Number(e.target.value));
+            const f = FABRICS.find((x) => x.label === e.target.value)!;
+            onChange(f.count, f.label);
           }
         }}
       >
@@ -628,19 +633,19 @@ function FabricCard({
   pattern,
   settings,
   onChange,
-  setSettings,
 }: {
   pattern: Saved;
   settings: SkeinSettings;
   onChange: (p: Saved) => void;
-  setSettings: (patch: Partial<SkeinSettings>) => void;
 }) {
   const size = pattern.size ?? null;
   const margin = pattern.frameMargin ?? 7.5;
   const setSize = (w: number, h: number) => onChange({ ...pattern, size: w > 0 || h > 0 ? { w, h, source: 'manual' } : null });
   const r = size && size.w > 0 && size.h > 0 ? fabricFor({ w: size.w, h: size.h, fabricCount: settings.fabricCount, marginCm: margin }) : null;
   const cm = (n: number) => String(n).replace('.', ',');
-  const fabricName = FABRICS.find((f) => f.count === settings.fabricCount)?.label.split(' · ')[0] ?? `tela de ${settings.fabricCount} ct`;
+  const fabricName =
+    (FABRICS.find((f) => f.count === settings.fabricCount && f.label === pattern.fabricName) ?? FABRICS.find((f) => f.count === settings.fabricCount))?.label.split(' · ')[0] ??
+    `tela de ${settings.fabricCount} ct`;
   const fits = r?.byWidth.filter((b) => b.length != null) ?? [];
 
   return (
@@ -649,7 +654,11 @@ function FabricCard({
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <label className="block">
           <span className="mb-1 block text-sm text-muted">Tipo de tela</span>
-          <FabricSelect value={settings.fabricCount} onChange={(fabricCount) => setSettings({ fabricCount })} />
+          <FabricSelect
+            value={settings.fabricCount}
+            name={pattern.fabricName}
+            onChange={(fabricCount, fabricName) => onChange({ ...pattern, settings: { ...settings, fabricCount }, fabricName })}
+          />
         </label>
         <div>
           <span className="mb-1 block text-sm text-muted">Diseño (puntos de ancho × alto)</span>
