@@ -39,6 +39,9 @@ export interface LegendSymbol {
   brand: string;
   code: string;
   piece: TextPiece;
+  /** página (1 = la primera leída) y caja del símbolo, para recortar su imagen */
+  page: number;
+  box: { x: number; y: number; w: number; h: number };
 }
 
 export interface PatternColor {
@@ -162,7 +165,17 @@ export function findPatternColors(
     const k = `${t.brand}|${t.code}`;
     // símbolo: la palabra de un solo carácter justo antes del código (o de «DMC 310»)
     const sym = line && codeTok ? symbolBefore(line, codeTok) : null;
-    if (sym) symbols.push({ symbol: sym.text, font: sym.font, codeFont: codeTok!.font, brand: t.brand, code: t.code, piece: sym.piece });
+    if (sym)
+      symbols.push({
+        symbol: sym.text,
+        font: sym.font,
+        codeFont: codeTok!.font,
+        brand: t.brand,
+        code: t.code,
+        piece: sym.piece,
+        page: line!.page,
+        box: { x: sym.x, y: sym.piece.y, w: sym.xEnd - sym.x, h: sym.piece.height },
+      });
     if (seen.has(k)) {
       // el mismo hilo en otra tabla (p. ej. medios puntos o la de longitudes): se suman sus puntos
       const prev = threads.find((x) => `${x.brand}|${x.code}` === k)!;

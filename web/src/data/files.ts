@@ -27,3 +27,26 @@ export async function shareText(title: string, text: string): Promise<'shared' |
   await navigator.clipboard.writeText(text);
   return 'copied';
 }
+
+/** Como shareFile, para ficheros binarios (PDF). */
+export async function shareBlob(name: string, blob: Blob) {
+  if (isNative) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const { Share } = await import('@capacitor/share');
+    const data = await new Promise<string>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(',')[1]);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+    const { uri } = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache });
+    await Share.share({ title: name, files: [uri], dialogTitle: 'Guardar, imprimir o enviar' });
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

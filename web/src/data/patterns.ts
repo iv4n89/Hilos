@@ -90,3 +90,9 @@ async function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRe
 export const getGrid = async (id: string) => ((await tx('readonly', (s) => s.get(id))) as PatternGrid | undefined) ?? null;
 export const putGrid = (id: string, g: PatternGrid) => tx('readwrite', (s) => s.put(g, id)).then(() => undefined);
 export const deleteGrid = (id: string) => tx('readwrite', (s) => s.delete(id)).then(() => undefined);
+
+// imágenes de los símbolos de la leyenda, en el mismo almacén con otra clave
+const symKey = (id: string) => `${id}:symbols`;
+export const getSymbols = async (id: string) => ((await tx('readonly', (s) => s.get(symKey(id)))) as Record<string, string> | undefined) ?? null;
+export const putSymbols = (id: string, symbols: Record<string, string>) => tx('readwrite', (s) => s.put(symbols, symKey(id))).then(() => undefined);
+export const deleteSymbols = (id: string) => tx('readwrite', (s) => s.delete(symKey(id))).then(() => undefined);

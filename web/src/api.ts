@@ -8,7 +8,7 @@ import { gridToDmc } from './core/preview';
 import { countChart } from './core/chart';
 import { findPatternColors, toDmcColors } from './core/pattern';
 import { loadInventory, saveInventory } from './data/storage';
-import { deleteGrid, getGrid, loadPatterns, putGrid, savePatterns } from './data/patterns';
+import { deleteGrid, deleteSymbols, getGrid, getSymbols, loadPatterns, putGrid, putSymbols, savePatterns } from './data/patterns';
 import { newPatternId, type ProjectStatus, type SavedPattern } from './core/project';
 import type { PatternGrid } from './core/preview';
 
@@ -108,7 +108,9 @@ export const api = {
 
   /** Lee un patrón en PDF y devuelve los colores DMC de su leyenda (y sus puntos). */
   analyzePattern: async (file: ArrayBuffer, onProgress?: (page: number, total: number) => void) => {
-    const { readPdfText } = await import('./data/pdf');
+    const { readPdfText, renderCrops } = await import('./data/pdf');
+    // pdf.js se queda con el buffer que lee: copia para recortar después los símbolos
+    const copy = file.slice(0);
     const text = await readPdfText(file, onProgress);
     const cat = catalog();
     const found = findPatternColors(text.pages, cat);
@@ -129,9 +131,27 @@ export const api = {
     if (!size && count?.size) size = { ...count.size, source: 'chart' };
     const colors = toDmcColors(found.threads, cat);
     const toDmc = new Map(colors.flatMap((c) => c.sources.map((t) => [`${t.brand}|${t.code}`, c.dmc.code] as const)));
+    // imagen del símbolo de cada color, tal como lo dibuja la leyenda (el primero que aparezca)
+    const firstSymbol = new Map<string, (typeof found.symbols)[number]>();
+    for (const s of found.symbols) {
+      const dmc = toDmc.get(`${s.brand}|${s.code}`);
+      if (dmc && !firstSymbol.has(dmc) && s.box.w > 0 && s.box.h > 0) firstSymbol.set(dmc, s);
+    }
+    let symbols: Record<string, string> = {};
+    try {
+      const entries = [...firstSymbol];
+      const images = await renderCrops(
+        copy,
+        entries.map(([, s]) => ({ page: text.readPages[s.page - 1], ...s.box })),
+      );
+      symbols = Object.fromEntries(entries.flatMap(([dmc], i) => (images[i] ? [[dmc, images[i]!]] : [])));
+    } catch {
+      /* sin símbolos: las hojas para imprimir salen sin ellos */
+    }
     return {
       colors,
       grid: count?.grid ? gridToDmc(count.grid, toDmc) : null,
+      symbols,
       hints: found.hints,
       chart,
       size,
@@ -163,7 +183,11 @@ export const api = {
       await mutatePatterns(async (current) => {
         // las vistas previas de los patrones que siguen en la copia se conservan
         const keep = new Set(list.map((p) => p.id));
-        for (const p of current) if (!keep.has(p.id)) await deleteGrid(p.id).catch(() => undefined);
+        for (const p of current) {
+          if (keep.has(p.id)) continue;
+          await deleteGrid(p.id).catch(() => undefined);
+          await deleteSymbols(p.id).catch(() => undefined);
+        }
         current.splice(0, current.length, ...list);
       });
     }
@@ -172,17 +196,22 @@ export const api = {
 
   // --- patrones guardados ---
   patterns: async () => [...(await getPatterns())].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-  createPattern: (data: Omit<SavedPattern, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'hasGrid'>, grid: PatternGrid | null) =>
+  createPattern: (
+    data: Omit<SavedPattern, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'hasGrid'>,
+    grid: PatternGrid | null,
+    symbols: Record<string, string> = {},
+  ) =>
     mutatePatterns(async (list) => {
       const at = new Date().toISOString();
       const p: SavedPattern = { ...data, id: newPatternId(), createdAt: at, updatedAt: at, status: 'saved' };
-      if (grid) {
-        try {
+      try {
+        if (grid) {
           await putGrid(p.id, grid);
           p.hasGrid = true;
-        } catch {
-          /* sin vista previa */
         }
+        if (Object.keys(symbols).length) await putSymbols(p.id, symbols);
+      } catch {
+        /* sin vista previa ni símbolos */
       }
       list.push(p);
       return p;
@@ -200,7 +229,16 @@ export const api = {
       const i = list.findIndex((x) => x.id === id);
       if (i >= 0) list.splice(i, 1);
       await deleteGrid(id).catch(() => undefined);
+      await deleteSymbols(id).catch(() => undefined);
     }),
+  /** Imágenes de los símbolos de la leyenda por DMC (vacío si no se pudieron recortar). */
+  patternSymbols: async (id: string) => {
+    try {
+      return (await getSymbols(id)) ?? {};
+    } catch {
+      return {};
+    }
+  },
   patternGrid: async (id: string) => {
     try {
       return await getGrid(id);

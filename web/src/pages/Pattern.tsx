@@ -108,6 +108,7 @@ export function PatternPage() {
           },
         },
         result.grid,
+        result.symbols,
       );
       return { p, result };
     },
@@ -649,6 +650,8 @@ function PatternResult({ pattern, all, grid, onChange }: { pattern: Saved; all: 
         )}
       </section>
 
+      <PrintCard pattern={pattern} />
+
       <section className="max-w-md">
         <h2 className="mb-2 font-display text-lg">Añadir un color que falta</h2>
         <form
@@ -963,6 +966,78 @@ function PreviewCard({
   );
 }
 
+const fabricShort = (settings: SkeinSettings, name?: string) =>
+  (FABRICS.find((f) => f.count === settings.fabricCount && f.label === name) ?? FABRICS.find((f) => f.count === settings.fabricCount))?.label.split(' · ')[0] ??
+  `tela de ${settings.fabricCount} ct`;
+
+/** Hojas para imprimir: la leyenda con tus colores y tarjetas de organizador. */
+function PrintCard({ pattern }: { pattern: Saved }) {
+  const symbols = useQuery({ queryKey: ['pattern-symbols', pattern.id], queryFn: () => api.patternSymbols(pattern.id), staleTime: Infinity });
+  const [order, setOrder] = useState<'legend' | 'dmc'>('legend');
+  const make = useMutation({
+    mutationFn: async (kind: 'legend' | 'cards') => {
+      const { legendPdf, cardsPdf } = await import('../data/print');
+      const { shareBlob } = await import('../data/files');
+      const cat = catalog();
+      const settings = pattern.settings ?? DEFAULT_SKEIN_SETTINGS;
+      const sym = symbols.data ?? {};
+      const info = {
+        name: pattern.name,
+        details: `${fabricShort(settings, pattern.fabricName)} · ${settings.strands} ${settings.strands === 1 ? 'hebra' : 'hebras'} · ${settings.stitch === 'half' ? 'medio punto' : 'punto de cruz'}`,
+      };
+      let rows = patternNeeds(pattern).map((n) => {
+        const use = cat.find('dmc', n.use);
+        return {
+          symbol: sym[n.color.dmc.code] ?? null,
+          orig: { code: n.color.dmc.code, name: n.color.dmc.name, hex: n.color.dmc.hex },
+          use: { code: n.use, name: use?.name ?? null, hex: use?.hex ?? null },
+          need: n.need,
+          stitches: n.stitches,
+        };
+      });
+      if (kind === 'cards' && order === 'dmc') rows = [...rows].sort((a, b) => compare(a.use.code, b.use.code));
+      const blob = kind === 'legend' ? await legendPdf(info, rows) : await cardsPdf(info, rows);
+      const safe = pattern.name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 40) || 'patron';
+      await shareBlob(`${safe} - ${kind === 'legend' ? 'leyenda' : 'tarjetas'}.pdf`, blob);
+    },
+  });
+  const hasSymbols = Object.keys(symbols.data ?? {}).length > 0;
+
+  return (
+    <section className="rounded-2xl border border-line bg-card p-4">
+      <h2 className="font-display text-lg">Imprimir</h2>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div>
+          <button className="btn-primary w-full" disabled={make.isPending} onClick={() => make.mutate('legend')}>
+            Leyenda con tus colores
+          </button>
+          <p className="mt-1 text-xs text-muted">Cada símbolo con el color del patrón y el que usarás, sus madejas y sus puntos. Para tenerla al lado mientras bordas.</p>
+        </div>
+        <div>
+          <button className="btn-primary w-full" disabled={make.isPending} onClick={() => make.mutate('cards')}>
+            Tarjetas de organizador
+          </button>
+          <label className="mt-2 flex items-center gap-2 text-sm text-muted">
+            Orden
+            <select className="field h-8 py-0 text-sm" value={order} onChange={(e) => setOrder(e.target.value as 'legend' | 'dmc')}>
+              <option value="legend">como la leyenda</option>
+              <option value="dmc">por número DMC</option>
+            </select>
+          </label>
+          <p className="mt-1 text-xs text-muted">Para recortar: cada fila tiene un círculo para hacer el agujero y atar la hebra.</p>
+        </div>
+      </div>
+      {make.isPending && <p className="mt-2 text-sm text-muted">Preparando el PDF…</p>}
+      <ErrorText error={make.error} />
+      {symbols.isSuccess && !hasSymbols && (
+        <p className="mt-2 text-xs text-muted">
+          No tengo los símbolos de este patrón: saldrán sin ellos. Si lo abriste antes de esta versión, vuelve a abrir su PDF para recortarlos.
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** Tela por puntos por pulgada, con una cuenta libre para telas que no están en la lista. */
 function FabricSelect({ value, name, onChange }: { value: number; name?: string; onChange: (count: number, name?: string) => void }) {
   const known = FABRICS.some((f) => f.count === value);
@@ -1026,9 +1101,7 @@ function FabricCard({
   const setSize = (w: number, h: number) => onChange({ ...pattern, size: w > 0 || h > 0 ? { w, h, source: 'manual' } : null });
   const r = size && size.w > 0 && size.h > 0 ? fabricFor({ w: size.w, h: size.h, fabricCount: settings.fabricCount, marginCm: margin }) : null;
   const cm = (n: number) => String(n).replace('.', ',');
-  const fabricName =
-    (FABRICS.find((f) => f.count === settings.fabricCount && f.label === pattern.fabricName) ?? FABRICS.find((f) => f.count === settings.fabricCount))?.label.split(' · ')[0] ??
-    `tela de ${settings.fabricCount} ct`;
+  const fabricName = fabricShort(settings, pattern.fabricName);
   const fits = r?.byWidth.filter((b) => b.length != null) ?? [];
 
   return (
