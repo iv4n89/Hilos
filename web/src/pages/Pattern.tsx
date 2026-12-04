@@ -4,6 +4,7 @@ import { api, type PatternColor } from '../api';
 import { ColorSearch } from '../components/ColorSearch';
 import { Empty, ErrorText, MethodBadge, Swatch } from '../components/ui';
 import { shareText } from '../data/files';
+import { DEFAULT_SKEIN_SETTINGS, neededSkeins, stitchesPerSkein, type SkeinSettings } from '../core/skeins';
 import { useInventoryMutations } from '../hooks';
 
 interface Saved {
@@ -11,6 +12,27 @@ interface Saved {
   pageCount: number;
   colors: PatternColor[];
   excluded: string[];
+  settings?: SkeinSettings;
+  /** puntos escritos a mano por color DMC */
+  manual?: Record<string, number>;
+}
+
+const FABRICS = [
+  { label: 'Aida 11', count: 11 },
+  { label: 'Aida 14 · lino 28 (sobre 2)', count: 14 },
+  { label: 'Aida 16 · lino 32 (sobre 2)', count: 16 },
+  { label: 'Aida 18 · lino 36 (sobre 2)', count: 18 },
+  { label: 'Aida 20 · lino 40 (sobre 2)', count: 20 },
+];
+const MARGINS = [0, 0.1, 0.2, 0.3, 0.5];
+
+interface Row {
+  color: PatternColor;
+  stitches: number | null;
+  manual: boolean;
+  need: number | null;
+  have: number;
+  missing: number | null;
 }
 
 const KEY = 'hilos.pattern.v1';
@@ -48,7 +70,18 @@ export function PatternPage() {
               ? `El PDF tiene ${result.pageCount} páginas: he leído las ${result.readPages} primeras y últimas.`
               : null,
       );
-      setPattern({ name: file.name.replace(/\.pdf$/i, ''), pageCount: result.pageCount, colors: result.colors, excluded: [] });
+      setPattern({
+        name: file.name.replace(/\.pdf$/i, ''),
+        pageCount: result.pageCount,
+        colors: result.colors,
+        excluded: [],
+        manual: {},
+        settings: {
+          ...DEFAULT_SKEIN_SETTINGS,
+          fabricCount: result.hints.fabricCount ?? DEFAULT_SKEIN_SETTINGS.fabricCount,
+          strands: result.hints.strands ?? DEFAULT_SKEIN_SETTINGS.strands,
+        },
+      });
     },
   });
 
@@ -110,12 +143,35 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
   const [adding, setAdding] = useState('');
   const [shared, setShared] = useState<string | null>(null);
 
+  const settings = pattern.settings ?? DEFAULT_SKEIN_SETTINGS;
+  const manual = pattern.manual ?? {};
   const stock = useMemo(() => new Map(inventory.data?.map((g) => [g.dmc.code, g.total]) ?? []), [inventory.data]);
-  const active = pattern.colors.filter((c) => !pattern.excluded.includes(c.dmc.code));
   const excluded = pattern.colors.filter((c) => pattern.excluded.includes(c.dmc.code));
-  const sort = (a: PatternColor, b: PatternColor) => compare(a.dmc.code, b.dmc.code);
-  const toBuy = active.filter((c) => !(stock.get(c.dmc.code) ?? 0)).sort(sort);
-  const have = active.filter((c) => (stock.get(c.dmc.code) ?? 0) > 0).sort(sort);
+  const rows: Row[] = pattern.colors
+    .filter((c) => !pattern.excluded.includes(c.dmc.code))
+    .map((c) => {
+      const m = manual[c.dmc.code];
+      const stitches = m ?? c.stitches ?? null;
+      // los puntos escritos a mano mandan sobre las madejas de la leyenda
+      const need = neededSkeins({ stitches, skeins: m != null ? null : (c.skeins ?? null) }, settings);
+      const have = stock.get(c.dmc.code) ?? 0;
+      return { color: c, stitches, manual: m != null, need, have, missing: need == null ? null : Math.max(0, need - have) };
+    })
+    .sort((a, b) => compare(a.color.dmc.code, b.color.dmc.code));
+  // Comprar: si sabemos cuántas hacen falta, cuando faltan; si no, cuando no tienes ninguna
+  const toBuy = rows.filter((r) => (r.missing != null ? r.missing > 0 : r.have === 0));
+  const have = rows.filter((r) => !toBuy.includes(r));
+  const skeinsToBuy = toBuy.reduce((n, r) => n + (r.missing ?? 0), 0);
+  const unknown = rows.filter((r) => r.need == null).length;
+  const active = rows;
+
+  const setSettings = (patch: Partial<SkeinSettings>) => onChange({ ...pattern, settings: { ...settings, ...patch } });
+  const setManual = (code: string, value: number | null) => {
+    const next = { ...manual };
+    if (value == null) delete next[code];
+    else next[code] = value;
+    onChange({ ...pattern, manual: next });
+  };
 
   const toggle = (code: string) =>
     onChange({ ...pattern, excluded: pattern.excluded.includes(code) ? pattern.excluded.filter((c) => c !== code) : [...pattern.excluded, code] });
@@ -131,7 +187,10 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
   });
 
   const shoppingList = async () => {
-    const text = [`Hilos para «${pattern.name}» (DMC):`, ...toBuy.map((c) => `- DMC ${c.dmc.code}${c.dmc.name ? ` ${c.dmc.name}` : ''}`)].join('\n');
+    const text = [
+      `Hilos para «${pattern.name}» (DMC):`,
+      ...toBuy.map((r) => `- DMC ${r.color.dmc.code}${r.color.dmc.name ? ` ${r.color.dmc.name}` : ''}${r.missing ? ` × ${r.missing}` : ''}`),
+    ].join('\n');
     try {
       const how = await shareText('Lista de la compra', text);
       setShared(how === 'copied' ? 'Lista copiada al portapapeles' : null);
@@ -145,10 +204,62 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
       <section className="rounded-2xl border border-line bg-card p-4">
         <p className="font-display text-xl">{pattern.name}</p>
         <p className="mt-1 text-muted">
-          <strong className="text-ink">{active.length}</strong> colores DMC · <strong className="text-ink">{have.length}</strong> ya los tienes ·{' '}
+          <strong className="text-ink">{active.length}</strong> colores DMC · <strong className="text-ink">{have.length}</strong> completos ·{' '}
           <strong className="text-accent">{toBuy.length}</strong> por comprar
+          {skeinsToBuy > 0 && (
+            <>
+              {' '}
+              (<strong className="text-accent">{skeinsToBuy}</strong> {skeinsToBuy === 1 ? 'madeja' : 'madejas'})
+            </>
+          )}
         </p>
+        {unknown > 0 && (
+          <p className="mt-1 text-sm text-muted">
+            {unknown === active.length ? 'La leyenda no trae puntos: ' : `${unknown} ${unknown === 1 ? 'color no tiene' : 'colores no tienen'} puntos en la leyenda: `}
+            toca «puntos?» en cada color para escribirlos y calcular sus madejas.
+          </p>
+        )}
         <p className="mt-2 text-xs text-muted">Revisa la lista: si algo no es del patrón, quítalo; si falta un color, añádelo abajo.</p>
+      </section>
+
+      <section className="rounded-2xl border border-line bg-card p-4">
+        <h2 className="font-display text-lg">Cálculo de madejas</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <label className="block">
+            <span className="mb-1 block text-sm text-muted">Tela</span>
+            <select className="field" value={settings.fabricCount} onChange={(e) => setSettings({ fabricCount: Number(e.target.value) })}>
+              {FABRICS.map((f) => (
+                <option key={f.count} value={f.count}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm text-muted">Hebras</span>
+            <select className="field" value={settings.strands} onChange={(e) => setSettings({ strands: Number(e.target.value) })}>
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? 'hebra' : 'hebras'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm text-muted">Margen (remates, desperdicio)</span>
+            <select className="field" value={settings.margin} onChange={(e) => setSettings({ margin: Number(e.target.value) })}>
+              {MARGINS.map((m) => (
+                <option key={m} value={m}>
+                  {m === 0 ? 'Sin margen' : `+${Math.round(m * 100)} %`}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          Una madeja da para unos {fmt(Math.round(stitchesPerSkein(settings) / 50) * 50)} puntos de cruz con estos ajustes. Es una estimación: si la leyenda indica
+          las madejas, se usan esas. Cuenta tus madejas como enteras.
+        </p>
       </section>
 
       <ErrorText error={inventory.error} />
@@ -167,13 +278,13 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
           <p className="text-sm text-muted">{active.length ? '¡Tienes todos los colores! 🎉' : 'No hay colores en la lista.'}</p>
         ) : (
           <ul className="grid gap-2 md:grid-cols-2">
-            {toBuy.map((c) => (
-              <ColorRow key={c.dmc.code} color={c} stock={stock.get(c.dmc.code)} onRemove={() => toggle(c.dmc.code)}>
+            {toBuy.map((r) => (
+              <ColorRow key={r.color.dmc.code} row={r} onRemove={() => toggle(r.color.dmc.code)} onStitches={(v) => setManual(r.color.dmc.code, v)}>
                 <button
                   className="btn-ghost border border-line px-2.5 py-1 text-xs"
                   title="Ya lo he comprado: suma una madeja a Mis hilos"
                   disabled={adjustDmc.isPending}
-                  onClick={() => adjustDmc.mutate({ code: c.dmc.code, delta: 1 })}
+                  onClick={() => adjustDmc.mutate({ code: r.color.dmc.code, delta: 1 })}
                 >
                   +1 comprado
                 </button>
@@ -184,13 +295,13 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
       </section>
 
       <section>
-        <h2 className="mb-2 font-display text-xl">Ya tengo ({have.length})</h2>
+        <h2 className="mb-2 font-display text-xl">Tengo suficiente ({have.length})</h2>
         {have.length === 0 ? (
           <p className="text-sm text-muted">Ninguno todavía.</p>
         ) : (
           <ul className="grid gap-2 md:grid-cols-2">
-            {have.map((c) => (
-              <ColorRow key={c.dmc.code} color={c} stock={stock.get(c.dmc.code)} onRemove={() => toggle(c.dmc.code)} />
+            {have.map((r) => (
+              <ColorRow key={r.color.dmc.code} row={r} onRemove={() => toggle(r.color.dmc.code)} onStitches={(v) => setManual(r.color.dmc.code, v)} />
             ))}
           </ul>
         )}
@@ -233,33 +344,94 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
   );
 }
 
-function ColorRow({ color, stock, onRemove, children }: { color: PatternColor; stock?: number; onRemove: () => void; children?: React.ReactNode }) {
+function ColorRow({
+  row,
+  onRemove,
+  onStitches,
+  children,
+}: {
+  row: Row;
+  onRemove: () => void;
+  onStitches: (v: number | null) => void;
+  children?: React.ReactNode;
+}) {
+  const { color, stitches, need, have, missing } = row;
   const original = color.sources.find((s) => s.brand !== 'dmc');
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const skeins = (n: number) => `${n} ${n === 1 ? 'madeja' : 'madejas'}`;
+
   return (
-    <li className="flex items-center gap-3 rounded-xl border border-line bg-card px-3 py-2">
-      <Swatch hex={color.dmc.hex} size={36} />
-      <div className="min-w-0 flex-1">
-        <p className="font-semibold tabular-nums">
-          DMC {color.dmc.code} {stock ? <span className="text-sm font-normal text-muted">· {stock} {stock === 1 ? 'madeja' : 'madejas'}</span> : null}
-        </p>
-        <p className="truncate text-xs text-muted">
-          {color.dmc.name}
-          {original && (
-            <>
-              {' '}
-              · del patrón: {brandName(original.brand)} {original.code}{' '}
-              {color.conversion && <MethodBadge method={color.conversion.method} deltaE={color.conversion.deltaE} approx={color.conversion.approx} />}
-            </>
-          )}
-        </p>
+    <li className="rounded-xl border border-line bg-card px-3 py-2">
+      <div className="flex items-center gap-3">
+        <Swatch hex={color.dmc.hex} size={36} />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold tabular-nums">DMC {color.dmc.code}</p>
+          <p className="truncate text-xs text-muted">
+            {color.dmc.name}
+            {original && (
+              <>
+                {' '}
+                · del patrón: {brandName(original.brand)} {original.code}{' '}
+                {color.conversion && <MethodBadge method={color.conversion.method} deltaE={color.conversion.deltaE} approx={color.conversion.approx} />}
+              </>
+            )}
+          </p>
+        </div>
+        {children}
+        <button className="btn-ghost h-8 w-8 shrink-0 p-0 text-lg text-muted" title="No es del patrón: quitar" aria-label={`Quitar DMC ${color.dmc.code}`} onClick={onRemove}>
+          ×
+        </button>
       </div>
-      {children}
-      <button className="btn-ghost h-8 w-8 shrink-0 p-0 text-lg text-muted" title="No es del patrón: quitar" aria-label={`Quitar DMC ${color.dmc.code}`} onClick={onRemove}>
-        ×
-      </button>
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-12 text-sm">
+        {editing ? (
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const n = Math.trunc(Number(draft.replace(/[.\s]/g, '')));
+              onStitches(n > 0 ? n : null);
+              setEditing(false);
+            }}
+          >
+            <input
+              className="field h-8 w-24 py-0 text-sm"
+              inputMode="numeric"
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="puntos"
+              aria-label={`Puntos de DMC ${color.dmc.code}`}
+            />
+            <button className="btn-primary h-8 px-3 py-0 text-xs">OK</button>
+            <button type="button" className="btn-ghost h-8 px-2 py-0 text-xs" onClick={() => setEditing(false)}>
+              Cancelar
+            </button>
+          </form>
+        ) : (
+          <button
+            className={`rounded px-1 text-left hover:bg-accent-soft/40 ${stitches == null && color.skeins == null ? 'text-accent underline' : 'text-muted'}`}
+            title="Escribir los puntos de este color"
+            onClick={() => {
+              setDraft(stitches != null ? String(stitches) : '');
+              setEditing(true);
+            }}
+          >
+            {stitches != null ? `${fmt(stitches)} puntos${row.manual ? ' ✎' : ''}` : color.skeins != null ? 'según la leyenda' : 'puntos?'}
+          </button>
+        )}
+        {need != null && <span className="text-muted">→ necesitas {skeins(need)}</span>}
+        <span className="text-muted">· tienes {have}</span>
+        {missing != null && missing > 0 && <strong className="text-accent">· faltan {missing}</strong>}
+        {missing === 0 && <span className="font-medium text-green-700">· suficiente ✓</span>}
+      </div>
     </li>
   );
 }
+
+/** 1.234 / 12.480 (siempre con punto de miles) */
+const fmt = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 const BRAND_NAMES: Record<string, string> = { anchor: 'Anchor', madeira: 'Madeira', ariadna: 'Ariadna', cosmo: 'Cosmo', lucas: 'Luca-S', jpcoats: 'J&P Coats' };
 const brandName = (b: string) => BRAND_NAMES[b] ?? b;

@@ -22,6 +22,34 @@ describe('leyenda de un patrón', () => {
     expect(r.colors.map((c) => c.dmc.code).sort()).toEqual(['310', '3713', 'BLANC']);
     // el número de puntadas no se confunde con un color
     expect(r.threads.every((t) => t.how === 'column')).toBe(true);
+    // pero se lee como puntos de cada color
+    const st = Object.fromEntries(r.colors.map((c) => [c.dmc.code, c.stitches]));
+    expect(st).toEqual({ '310': 1234, '3713': 87, BLANC: 12 });
+  });
+
+  it('puntos con separador de miles, madejas y dos tablas lado a lado', () => {
+    const p = page([
+      [['Aida 16 count, use 2 strands', 50]],
+      [['DMC', 40], ['Stitches', 90], ['Skeins', 150], ['DMC', 300], ['Stitches', 350], ['Skeins', 410]],
+      [['310', 40], ['2,345', 90], ['2', 150], ['321', 300], ['1.500', 350], ['1', 410]],
+      [['3865', 40], ['50', 90], ['0.5', 150], ['517', 300], ['12', 350], ['', 410]],
+    ]);
+    const r = findPatternColors([p], cat);
+    const by = Object.fromEntries(r.colors.map((c) => [c.dmc.code, [c.stitches, c.skeins]]));
+    expect(by).toEqual({ '310': [2345, 2], '3865': [50, 0.5], '321': [1500, 1], '517': [12, null] });
+    expect(r.hints).toEqual({ fabricCount: 16, strands: 2 });
+  });
+
+  it('el mismo color en dos tablas suma sus puntos', () => {
+    const p = page([
+      [['Full stitches', 40]],
+      [['Symbol', 40], ['DMC', 100], ['Stitches', 200]],
+      [['x', 40], ['310', 100], ['1000', 200]],
+      [['Half stitches', 40]],
+      [['Symbol', 40], ['DMC', 100], ['Stitches', 200]],
+      [['/', 40], ['310', 100], ['200', 200]],
+    ]);
+    expect(findPatternColors([p], cat).colors[0].stitches).toBe(1200);
   });
 
   it('dos columnas de marca: usa cada una con su marca', () => {

@@ -18,6 +18,10 @@ export interface PatternThread {
   /** línea de la que sale, para que se pueda revisar */
   line: string;
   how: 'column' | 'inline' | 'name';
+  /** puntos de este color según la leyenda, si los trae */
+  stitches?: number;
+  /** madejas según la leyenda, si las trae */
+  skeins?: number;
 }
 
 export interface PatternColor {
@@ -26,6 +30,16 @@ export interface PatternColor {
   sources: PatternThread[];
   /** conversión usada si el patrón no venía en DMC */
   conversion: Match | null;
+  /** suma de puntos de la leyenda (null si no los trae) */
+  stitches: number | null;
+  /** madejas que indica la leyenda (null si no las trae) */
+  skeins: number | null;
+}
+
+/** Tela y hebras que menciona el patrón, para proponerlas en el cálculo de madejas. */
+export interface PatternHints {
+  fabricCount: number | null;
+  strands: number | null;
 }
 
 interface Token {
@@ -59,6 +73,9 @@ const BRAND_WORDS: Record<string, string> = {
 };
 
 /** Cabeceras genéricas de la columna del número de hilo. */
+/** Cabeceras de la columna de número de puntos y de madejas. */
+const STITCH_WORDS = new Set(['stitches', 'stitch', 'sts', 'puntos', 'puntadas', 'count', 'cruces', 'crosses', 'x-stitches']);
+const SKEIN_WORDS = new Set(['skeins', 'skein', 'madejas', 'madeja', 'sk']);
 const NUMBER_WORDS = new Set(['number', 'no', 'nº', 'n°', 'num', 'code', 'código', 'codigo', 'floss', 'color', 'colour', 'colours', 'colors', 'hilo', 'hilos', 'ref', 'mouliné', 'mouline', 'thread', 'threads']);
 /** Otras palabras típicas de una leyenda, para confirmar que una línea es su cabecera. */
 const LEGEND_WORDS = new Set(['symbol', 'symbols', 'símbolo', 'simbolo', 'name', 'nombre', 'description', 'descripción', 'descripcion', 'stitches', 'puntadas', 'puntos', 'strands', 'hebras', 'skeins', 'madejas', 'key', 'leyenda', 'legend', 'sym', 'type', 'tipo']);
@@ -106,14 +123,23 @@ export function toLines(pages: TextPiece[][]): Line[] {
 }
 
 /** Busca la leyenda de colores de un patrón y devuelve los colores DMC que necesita. */
-export function findPatternColors(pages: TextPiece[][], cat: CatalogIndex): { colors: PatternColor[]; threads: PatternThread[]; docBrand: string } {
+export function findPatternColors(
+  pages: TextPiece[][],
+  cat: CatalogIndex,
+): { colors: PatternColor[]; threads: PatternThread[]; docBrand: string; hints: PatternHints } {
   const lines = toLines(pages);
   const docBrand = guessDocBrand(lines);
   const threads: PatternThread[] = [];
   const seen = new Set<string>();
   const push = (t: PatternThread) => {
     const k = `${t.brand}|${t.code}`;
-    if (seen.has(k)) return;
+    if (seen.has(k)) {
+      // el mismo hilo en otra tabla (p. ej. medios puntos): se suman sus puntos
+      const prev = threads.find((x) => `${x.brand}|${x.code}` === k)!;
+      if (t.stitches != null) prev.stitches = (prev.stitches ?? 0) + t.stitches;
+      if (t.skeins != null) prev.skeins = Math.max(prev.skeins ?? 0, t.skeins);
+      return;
+    }
     seen.add(k);
     threads.push(t);
   };
@@ -124,7 +150,9 @@ export function findPatternColors(pages: TextPiece[][], cat: CatalogIndex): { co
     return cat.find(brand, code) ?? (brand === 'lucas' && /^s\d+$/i.test(code) ? cat.find(brand, code.slice(1)) : null);
   };
 
-  let columns: { brand: string; x: number; xEnd: number }[] = [];
+  let columns: Column[] = [];
+  let stitchCols: Column[] = [];
+  let skeinCols: Column[] = [];
   let misses = 0;
   let page = 0;
   for (const line of lines) {
@@ -135,8 +163,10 @@ export function findPatternColors(pages: TextPiece[][], cat: CatalogIndex): { co
 
     // 1. ¿Cabecera de la leyenda?
     const header = headerColumns(line, docBrand);
-    if (header.length) {
-      columns = header;
+    if (header.cols.length) {
+      columns = header.cols;
+      stitchCols = header.stitchCols;
+      skeinCols = header.skeinCols;
       misses = 0;
       continue;
     }
@@ -149,11 +179,21 @@ export function findPatternColors(pages: TextPiece[][], cat: CatalogIndex): { co
       const hits = columns.flatMap((col) => {
         const tok = nearestToken(line.tokens, col);
         const c = tok && lookup(col.brand, tok.text);
-        return c ? [c] : [];
+        return c ? [{ c, col }] : [];
       });
-      const brand = hits.some((c) => c.brand === 'dmc') ? 'dmc' : hits[0]?.brand;
-      for (const c of hits.filter((h) => h.brand === brand)) {
-        push({ brand: c.brand, code: c.code, page: line.page, line: line.text, how: 'column' });
+      const brand = hits.some((h) => h.c.brand === 'dmc') ? 'dmc' : hits[0]?.c.brand;
+      for (const { c, col } of hits.filter((h) => h.c.brand === brand)) {
+        const stitches = readNumber(line.tokens, ownColumn(col, stitchCols, columns), true);
+        const skeins = readNumber(line.tokens, ownColumn(col, skeinCols, columns), false);
+        push({
+          brand: c.brand,
+          code: c.code,
+          page: line.page,
+          line: line.text,
+          how: 'column',
+          ...(stitches != null ? { stitches } : {}),
+          ...(skeins != null ? { skeins } : {}),
+        });
         hit = true;
       }
       if (!hit && ++misses >= 6) columns = [];
@@ -177,7 +217,59 @@ export function findPatternColors(pages: TextPiece[][], cat: CatalogIndex): { co
     }
   }
 
-  return { colors: toDmcColors(threads, cat), threads, docBrand };
+  return { colors: toDmcColors(threads, cat), threads, docBrand, hints: guessHints(lines) };
+}
+
+type Column = { brand: string; x: number; xEnd: number };
+
+/**
+ * Columna de puntos/madejas que corresponde a una columna de marca: la primera a su derecha
+ * que no tenga otra columna de marca en medio (así sirven dos tablas lado a lado).
+ */
+function ownColumn(col: Column, candidates: Column[], brandCols: Column[]): Column | null {
+  const right = candidates.filter((c) => c.x > col.x).sort((a, b) => a.x - b.x)[0];
+  if (!right) return null;
+  const between = brandCols.some((b) => b !== col && b.x > col.x && b.x < right.x && b.brand === col.brand);
+  return between ? null : right;
+}
+
+/** Número de la fila que cae bajo una columna («1,234», «1.234», «0.5»…). */
+function readNumber(tokens: Token[], col: Column | null, integer: boolean): number | null {
+  if (!col) return null;
+  const tok = nearestToken(tokens, col);
+  if (!tok) return null;
+  let t = tok.text.replace(/[()]/g, '');
+  if (integer) {
+    if (/^\d{1,3}([.,\s]\d{3})+$/.test(t)) t = t.replace(/[.,\s]/g, '');
+    if (!/^\d{1,6}$/.test(t)) return null;
+    return Number(t);
+  }
+  t = t.replace(',', '.');
+  if (!/^\d{1,2}(\.\d{1,2})?$/.test(t)) return null;
+  const n = Number(t);
+  return n > 0 && n < 100 ? n : null;
+}
+
+/** «Aida 14», «14 count», «16ct», «2 strands», «2 hebras»… */
+function guessHints(lines: Line[]): PatternHints {
+  let fabricCount: number | null = null;
+  let strands: number | null = null;
+  for (const l of lines) {
+    const t = l.text;
+    if (fabricCount == null) {
+      const m = t.match(/\b(1[1-8]|2[0-5]|28|32|36|40)\s*-?\s*(?:ct|count|cuentas|hilos)\b/i) ?? t.match(/\baida\s*(1[1-8]|20)\b/i);
+      if (m) {
+        const n = Number(m[1]);
+        fabricCount = n >= 28 ? n / 2 : n; // lino 28 sobre 2 hilos = 14
+      }
+    }
+    if (strands == null) {
+      const m = t.match(/\b([1-4])\s*(?:strands?|hebras?|hilos? de mouliné)\b/i);
+      if (m) strands = Number(m[1]);
+    }
+    if (fabricCount != null && strands != null) break;
+  }
+  return { fabricCount, strands };
 }
 
 function guessDocBrand(lines: Line[]): string {
@@ -192,11 +284,14 @@ function guessDocBrand(lines: Line[]): string {
   return best?.[0] ?? 'dmc';
 }
 
-function headerColumns(line: Line, docBrand: string) {
+function headerColumns(line: Line, docBrand: string): { cols: Column[]; stitchCols: Column[]; skeinCols: Column[] } {
+  const none = { cols: [], stitchCols: [], skeinCols: [] };
   const words = line.tokens.map((t) => clean(t.text));
-  if (words.length < 2 || words.length > 16) return [];
+  if (words.length < 2 || words.length > 16) return none;
   // números en la línea: una fila de datos, no una cabecera
-  if (line.tokens.some((t) => /^\d{2,}$/.test(t.text))) return [];
+  if (line.tokens.some((t) => /^\d{2,}$/.test(t.text))) return none;
+  const stitchCols = line.tokens.filter((_, i) => STITCH_WORDS.has(words[i])).map((t) => ({ brand: '', x: t.x, xEnd: t.xEnd }));
+  const skeinCols = line.tokens.filter((_, i) => SKEIN_WORDS.has(words[i])).map((t) => ({ brand: '', x: t.x, xEnd: t.xEnd }));
   const legend = words.some((w) => LEGEND_WORDS.has(w));
   const cols: { brand: string; x: number; xEnd: number }[] = [];
   line.tokens.forEach((t, i) => {
@@ -208,10 +303,10 @@ function headerColumns(line: Line, docBrand: string) {
     else if (legend && NUMBER_WORDS.has(w)) cols.push({ brand: docBrand, x: t.x, xEnd: t.xEnd });
   });
   // una cabecera con marcas necesita otra palabra de leyenda o al menos dos columnas de marca
-  if (!cols.length) return [];
+  if (!cols.length) return none;
   const brandCols = cols.filter((c) => c.brand);
-  if (!legend && brandCols.length < 2) return [];
-  return cols;
+  if (!legend && brandCols.length < 2) return none;
+  return { cols, stitchCols, skeinCols };
 }
 
 function nearestToken(tokens: Token[], col: { x: number; xEnd: number }) {
@@ -258,8 +353,16 @@ export function toDmcColors(threads: PatternThread[], cat: CatalogIndex): Patter
     const best = cat.toDmc(src)[0];
     if (!best) continue;
     const dmc = cat.byIdOrNull(best.color.id)!;
-    const entry = out.get(dmc.code) ?? { dmc: strip(dmc), sources: [], conversion: t.brand === 'dmc' ? null : best };
+    const entry: PatternColor = out.get(dmc.code) ?? {
+      dmc: strip(dmc),
+      sources: [],
+      conversion: t.brand === 'dmc' ? null : best,
+      stitches: null,
+      skeins: null,
+    };
     entry.sources.push(t);
+    if (t.stitches != null) entry.stitches = (entry.stitches ?? 0) + t.stitches;
+    if (t.skeins != null) entry.skeins = (entry.skeins ?? 0) + t.skeins;
     out.set(dmc.code, entry);
   }
   return [...out.values()];

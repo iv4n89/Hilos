@@ -12,7 +12,9 @@ referencia original (marca + número).
   con la referencia original. Con *Añadir y seguir* metes varios de golpe.
 - **Conversor**: entre DMC, Anchor, Madeira, Ariadna, Cosmo, Luca-S y J&P Coats, o desde un color cualquiera.
 - **Patrón**: abres el PDF de un patrón, la app busca su tabla de colores, la pasa a DMC y te separa lo que ya tienes
-  de lo que tienes que comprar (con lista para compartir). Necesita un PDF con texto; los escaneos no se pueden leer.
+  de lo que tienes que comprar (con lista para compartir). Si la leyenda trae los puntos (o las madejas) de cada color,
+  calcula cuántas madejas te faltan según la tela, las hebras y un margen; si no, puedes escribir los puntos a mano.
+  Necesita un PDF con texto; los escaneos no se pueden leer.
 - **Otras marcas**: si la marca no está en el catálogo (Sullivans, Venus…), indicas su color y se asigna el DMC más parecido.
 - **Copias**: exporta una copia (.json) o un CSV con el menú Compartir de Android (Drive, Archivos, correo…) y restáurala cuando quieras.
 
