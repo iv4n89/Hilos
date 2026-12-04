@@ -335,6 +335,8 @@ function guessHints(lines: Line[]): PatternHints {
   let strands: number | null = null;
   // «286 x 500 Stitches», «450x450 Stitches», «Stitch Count: 299w x 474h»: el que más se repita
   const sizes = new Map<string, number>();
+  // «over 1», «sobre 1 hilo», «petit point»: la tela se borda hilo a hilo y su cuenta es la de los puntos
+  const overOne = lines.some((l) => /\b(?:over|sobre)\s+(?:1|one|un)\b(?!\s*(?:x|×|\d))|petit[- ]point/i.test(l.text));
   for (const l of lines) {
     const t = l.text;
     if (/stitch|puntos|puntadas|design|size|tamaño|dimensions?/i.test(t)) {
@@ -343,9 +345,9 @@ function guessHints(lines: Line[]): PatternHints {
         sizes.set(k, (sizes.get(k) ?? 0) + 1);
       }
     }
-    for (const m of t.matchAll(/\b(1[1-8]|2[0-5]|28|32|36|40)\s*-?\s*(?:ct|count|cuentas)\b|\baida\s*(1[1-8]|20)\b/gi)) {
+    for (const m of t.matchAll(/\b(1[1-8]|2[0-5]|28|30|32|36|40|46|48|56|72)\s*-?\s*(?:ct|count|cuentas)\b|\baida\s*(1[1-8]|20)\b/gi)) {
       const n = Number(m[1] ?? m[2]);
-      fabrics.add(n >= 28 ? n / 2 : n); // lino 28 sobre 2 hilos = 14
+      fabrics.add(n >= 28 && !overOne ? n / 2 : n); // lino 28 sobre 2 hilos = 14; sobre 1 = 28
     }
     if (strands == null) {
       const m = t.match(/\b([1-4])\s*(?:strands?|hebras?|hilos? de mouliné)\b/i);

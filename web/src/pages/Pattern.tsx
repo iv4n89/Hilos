@@ -8,7 +8,7 @@ import { strip, type PublicColor } from '../core/catalog-index';
 import { catalog } from '../core/catalog';
 import { fabricFor } from '../core/fabric';
 import { dmcDistance, similarity, substitutes, type Substitute } from '../core/substitute';
-import { DEFAULT_SKEIN_SETTINGS, neededSkeins, stitchesPerSkein, type SkeinSettings } from '../core/skeins';
+import { DEFAULT_SKEIN_SETTINGS, neededSkeins, stitchesPerSkein, type SkeinSettings, type StitchType } from '../core/skeins';
 import { useInventoryMutations } from '../hooks';
 
 interface Saved {
@@ -29,6 +29,7 @@ interface Saved {
   subs?: Record<string, string>;
 }
 
+/** Telas por puntos por pulgada: Aida y lino sobre 2 hilos; para petit point, lino sobre 1 y gasa de seda. */
 const FABRICS = [
   { label: 'Aida 11', count: 11 },
   { label: 'Aida 14 · lino 28 (sobre 2)', count: 14 },
@@ -36,7 +37,13 @@ const FABRICS = [
   { label: 'Aida 18 · lino 36 (sobre 2)', count: 18 },
   { label: 'Aida 20 · lino 40 (sobre 2)', count: 20 },
   { label: 'Aida 22', count: 22 },
-  { label: 'Aida 25 · lino 50 (sobre 2)', count: 25 },
+  { label: 'Aida 25 · lino 50 (sobre 2) · lino 25 (sobre 1)', count: 25 },
+  { label: 'Lino 28 (sobre 1)', count: 28, petit: true },
+  { label: 'Gasa de seda 30', count: 30, petit: true },
+  { label: 'Lino 32 (sobre 1)', count: 32, petit: true },
+  { label: 'Lino 36 (sobre 1)', count: 36, petit: true },
+  { label: 'Lino 40 (sobre 1) · gasa de seda 40', count: 40, petit: true },
+  { label: 'Gasa de seda 48', count: 48, petit: true },
 ];
 const FRAME_MARGINS = [3, 5, 7.5, 10];
 const MARGINS = [0, 0.1, 0.2, 0.3, 0.5];
@@ -292,7 +299,14 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
 
       <section className="rounded-2xl border border-line bg-card p-4">
         <h2 className="font-display text-lg">Madejas</h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <label className="block">
+            <span className="mb-1 block text-sm text-muted">Punto</span>
+            <select className="field" value={settings.stitch ?? 'full'} onChange={(e) => setSettings({ stitch: e.target.value as StitchType })}>
+              <option value="full">Punto de cruz completo</option>
+              <option value="half">Medio punto</option>
+            </select>
+          </label>
           <label className="block">
             <span className="mb-1 block text-sm text-muted">Hebras</span>
             <select className="field" value={settings.strands} onChange={(e) => setSettings({ strands: Number(e.target.value) })}>
@@ -315,8 +329,11 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
           </label>
         </div>
         <p className="mt-2 text-xs text-muted">
-          Con la tela elegida arriba, una madeja da para unos {fmt(Math.round(stitchesPerSkein(settings) / 50) * 50)} puntos de cruz. Es una estimación: si la leyenda indica
-          las madejas, se usan esas. Cuenta tus madejas como enteras.
+          Con la tela elegida arriba, una madeja da para unos {fmt(Math.round(stitchesPerSkein(settings) / 50) * 50)}{' '}
+          {settings.stitch === 'half' ? 'medios puntos' : 'puntos de cruz'}. Es una estimación: si la leyenda indica las madejas, se usan esas. Cuenta tus madejas como
+          enteras.
+          {settings.stitch === 'half' &&
+            ' El medio punto gasta la mitad que una cruz; si lo haces en punto de tapiz continental (con la diagonal larga por detrás) gasta bastante más: sube el margen.'}
         </p>
       </section>
 
@@ -560,6 +577,53 @@ function SubPicker({ options, onPick }: { options: Substitute[]; onPick: (code: 
   );
 }
 
+/** Tela por puntos por pulgada, con una cuenta libre para telas que no están en la lista. */
+function FabricSelect({ value, onChange }: { value: number; onChange: (count: number) => void }) {
+  const known = FABRICS.some((f) => f.count === value);
+  const [custom, setCustom] = useState(!known);
+  const [draft, setDraft] = useState(known ? '' : String(value));
+  const option = (f: (typeof FABRICS)[number]) => (
+    <option key={f.count} value={f.count}>
+      {f.label}
+    </option>
+  );
+  return (
+    <>
+      <select
+        className="field"
+        value={custom ? 'otra' : value}
+        onChange={(e) => {
+          if (e.target.value === 'otra') {
+            setCustom(true);
+            setDraft(String(value));
+          } else {
+            setCustom(false);
+            onChange(Number(e.target.value));
+          }
+        }}
+      >
+        <optgroup label="Punto de cruz">{FABRICS.filter((f) => !f.petit).map(option)}</optgroup>
+        <optgroup label="Petit point (sobre 1 hilo)">{FABRICS.filter((f) => f.petit).map(option)}</optgroup>
+        <option value="otra">Otra cuenta…</option>
+      </select>
+      {custom && (
+        <input
+          className="field mt-2"
+          inputMode="numeric"
+          aria-label="Puntos por pulgada"
+          placeholder="Puntos por pulgada (p. ej. 54)"
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const n = Number(e.target.value.replace(',', '.'));
+            if (n >= 5 && n <= 100) onChange(n);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function FabricCard({
   pattern,
   settings,
@@ -576,7 +640,7 @@ function FabricCard({
   const setSize = (w: number, h: number) => onChange({ ...pattern, size: w > 0 || h > 0 ? { w, h, source: 'manual' } : null });
   const r = size && size.w > 0 && size.h > 0 ? fabricFor({ w: size.w, h: size.h, fabricCount: settings.fabricCount, marginCm: margin }) : null;
   const cm = (n: number) => String(n).replace('.', ',');
-  const fabricName = FABRICS.find((f) => f.count === settings.fabricCount)?.label.split(' · ')[0] ?? `${settings.fabricCount} ct`;
+  const fabricName = FABRICS.find((f) => f.count === settings.fabricCount)?.label.split(' · ')[0] ?? `tela de ${settings.fabricCount} ct`;
   const fits = r?.byWidth.filter((b) => b.length != null) ?? [];
 
   return (
@@ -585,13 +649,7 @@ function FabricCard({
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <label className="block">
           <span className="mb-1 block text-sm text-muted">Tipo de tela</span>
-          <select className="field" value={settings.fabricCount} onChange={(e) => setSettings({ fabricCount: Number(e.target.value) })}>
-            {FABRICS.map((f) => (
-              <option key={f.count} value={f.count}>
-                {f.label}
-              </option>
-            ))}
-          </select>
+          <FabricSelect value={settings.fabricCount} onChange={(fabricCount) => setSettings({ fabricCount })} />
         </label>
         <div>
           <span className="mb-1 block text-sm text-muted">Diseño (puntos de ancho × alto)</span>

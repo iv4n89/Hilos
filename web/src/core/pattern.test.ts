@@ -136,6 +136,15 @@ describe('leyenda de un patrón', () => {
     expect(findPatternColors([many], cat).hints.fabricCount).toBeNull();
   });
 
+  it('petit point: una tela sobre 1 hilo cuenta entera', () => {
+    const over2 = page([[['Fabric: 32 count linen', 50]], [['DMC 310', 50]]]);
+    const over1 = page([[['Fabric: 32 count linen, stitched over 1 thread', 50]], [['DMC 310', 50]]]);
+    const petit = page([[['Petit point on 40 count silk gauze', 50]], [['DMC 310', 50]]]);
+    expect(findPatternColors([over2], cat).hints.fabricCount).toBe(16);
+    expect(findPatternColors([over1], cat).hints.fabricCount).toBe(32);
+    expect(findPatternColors([petit], cat).hints.fabricCount).toBe(40);
+  });
+
   it('lee el tamaño del diseño en puntos', () => {
     const a = page([[['Fabric: Aida - 286 x 500 Stitches - 80 colours', 50]], [['DMC 310', 50]]]);
     const b = page([[['Stitch Count: 299w x 474h', 50]], [['Finished Size: 84.38 cm x 133.77 cm', 50]], [['DMC 310', 50]]]);
