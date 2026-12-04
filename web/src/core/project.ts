@@ -106,3 +106,47 @@ export function usageOnFinish(p: SavedPattern, stock: Map<string, number>): Reco
 }
 
 export const newPatternId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export interface ShoppingItem {
+  /** DMC a comprar (con sustitutos aplicados) */
+  code: string;
+  /** madejas que faltan; si ningún patrón sabe cuántas, 1 como mínimo */
+  missing: number;
+  /** ningún patrón trae los puntos de este color: la cantidad es un mínimo */
+  unknown: boolean;
+  /** madejas que pide en total */
+  need: number;
+  /** madejas libres que tienes */
+  have: number;
+  by: { id: string; name: string; need: number | null }[];
+}
+
+/**
+ * Lista de la compra conjunta: lo que piden los patrones elegidos, menos tus madejas libres.
+ * Las apartadas para proyectos en curso que no están en la lista no cuentan como tuyas.
+ */
+export function shoppingList(patterns: SavedPattern[], selected: Set<string>, stock: Map<string, number>): ShoppingItem[] {
+  const others = patterns.filter((p) => !selected.has(p.id));
+  const free = available(stock, reservations(others));
+  const items = new Map<string, ShoppingItem>();
+  for (const p of patterns) {
+    if (!selected.has(p.id)) continue;
+    for (const n of patternNeeds(p)) {
+      const it = items.get(n.use) ?? { code: n.use, missing: 0, unknown: true, need: 0, have: free.get(n.use) ?? 0, by: [] };
+      const mine = it.by.find((b) => b.id === p.id);
+      if (mine) mine.need = mine.need == null && n.need == null ? null : (mine.need ?? 0) + (n.need ?? 0);
+      else it.by.push({ id: p.id, name: p.name, need: n.need });
+      if (n.need != null) {
+        it.need += n.need;
+        it.unknown = false;
+      }
+      items.set(n.use, it);
+    }
+  }
+  const out: ShoppingItem[] = [];
+  for (const it of items.values()) {
+    it.missing = it.unknown ? (it.have === 0 ? 1 : 0) : Math.max(0, it.need - it.have);
+    if (it.missing > 0) out.push(it);
+  }
+  return out;
+}

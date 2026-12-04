@@ -4,6 +4,7 @@ import { CatalogPage } from './pages/Catalog';
 import { ConverterPage } from './pages/Converter';
 import { InventoryPage } from './pages/Inventory';
 import { PatternDetailPage, PatternPage } from './pages/Pattern';
+import { ShoppingPage } from './pages/Shopping';
 
 const NAV = [
   { to: '/', label: 'Mis hilos', icon: 'M4 6h16M4 12h16M4 18h10' },
@@ -51,6 +52,7 @@ export default function App() {
           <Route path="/carta" element={<CatalogPage />} />
           <Route path="/conversor" element={<ConverterPage />} />
           <Route path="/patron" element={<PatternPage />} />
+          <Route path="/patron/compra" element={<ShoppingPage />} />
           <Route path="/patron/:id" element={<PatternDetailPage />} />
           <Route path="/copias" element={<BackupPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

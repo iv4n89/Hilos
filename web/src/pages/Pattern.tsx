@@ -160,6 +160,11 @@ export function PatternPage() {
             }}
           />
         </label>
+        {list.some((p) => p.status !== 'done') && (
+          <Link to="/patron/compra" className="btn-ghost border border-line">
+            🛒 Lista de la compra
+          </Link>
+        )}
       </section>
 
       <ErrorText error={analyze.error ? new Error('No he podido abrir el PDF. ¿Está protegido o dañado?') : null} />

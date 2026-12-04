@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PatternColor } from './pattern';
-import { available, patternNeeds, reservations, usageOnFinish, type SavedPattern } from './project';
+import { available, patternNeeds, reservations, shoppingList, usageOnFinish, type SavedPattern } from './project';
 
 const color = (code: string, stitches: number | null, skeins: number | null = null): PatternColor => ({
   dmc: { id: 0, brand: 'dmc', code, name: null, hex: null, hexDerived: false },
@@ -56,5 +56,25 @@ describe('proyectos', () => {
     expect(free.get('B5200')).toBe(0);
     // al terminar se descuenta lo que pedía, sin pasar de lo que tienes
     expect(usageOnFinish(pattern('a', 'active', { subs: { B5200: 'BLANC' } }), stock)).toEqual({ '310': 2, '321': 2 });
+  });
+
+  it('lista de la compra conjunta', () => {
+    const a = pattern('a', 'saved'); // 310: 2, 321: 2, B5200: 1, 666: ?
+    const b = pattern('b', 'active', { subs: { B5200: 'BLANC' } });
+    const c = pattern('c', 'active'); // en curso, fuera de la lista: aparta sus madejas
+    const stock = new Map([
+      ['310', 5],
+      ['321', 1],
+      ['BLANC', 1],
+    ]);
+    const list = shoppingList([a, b, c], new Set(['a', 'b']), stock);
+    const by = Object.fromEntries(list.map((i) => [i.code, [i.missing, i.need, i.have, i.unknown, i.by.map((x) => x.id).join('')]]));
+    expect(by).toEqual({
+      '310': [1, 4, 3, false, 'ab'], // 5 menos 2 apartadas para c
+      '321': [4, 4, 0, false, 'ab'], // la única que tienes está apartada para c
+      B5200: [1, 1, 0, false, 'a'],
+      '666': [1, 0, 0, true, 'ab'], // sin datos: al menos una
+      // BLANC: b pide 1 y tienes 1 → no se compra
+    });
   });
 });

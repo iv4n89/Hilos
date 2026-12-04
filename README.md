@@ -13,6 +13,7 @@ referencia original (marca + número).
 - **Conversor**: entre DMC, Anchor, Madeira, Ariadna, Cosmo, Luca-S y J&P Coats, o desde un color cualquiera.
 - **Patrones**: guarda todos los patrones que quieras. Al **empezar un proyecto** sus madejas quedan apartadas (no cuentan
   como disponibles en los demás patrones y Mis hilos lo indica); al **terminarlo** confirmas lo gastado y se descuenta.
+  La **lista de la compra** junta lo que falta de los patrones que elijas, con tus madejas libres.
   Abres el PDF de un patrón, la app busca su tabla de colores, la pasa a DMC y te separa lo que ya tienes
   de lo que tienes que comprar (con lista para compartir). Si la leyenda trae los puntos (o las madejas) de cada color,
   calcula cuántas madejas te faltan según la tela, las hebras, el tipo de punto (cruz completa o medio punto) y un margen.
