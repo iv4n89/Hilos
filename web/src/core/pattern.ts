@@ -59,6 +59,8 @@ export interface PatternColor {
 export interface PatternHints {
   fabricCount: number | null;
   strands: number | null;
+  /** tamaño del diseño en puntos (ancho × alto), si el patrón lo dice */
+  size: { w: number; h: number } | null;
 }
 
 interface Token {
@@ -331,8 +333,16 @@ function guessHints(lines: Line[]): PatternHints {
   // Solo se propone la tela si el patrón menciona una sola (muchos listan tamaños para varias)
   const fabrics = new Set<number>();
   let strands: number | null = null;
+  // «286 x 500 Stitches», «450x450 Stitches», «Stitch Count: 299w x 474h»: el que más se repita
+  const sizes = new Map<string, number>();
   for (const l of lines) {
     const t = l.text;
+    if (/stitch|puntos|puntadas|design|size|tamaño|dimensions?/i.test(t)) {
+      for (const m of t.matchAll(/(?<![\d.,])(\d{2,4})\s*w?\s*[x×]\s*(\d{2,4})\s*h?(?![\d.,])/gi)) {
+        const k = `${m[1]}x${m[2]}`;
+        sizes.set(k, (sizes.get(k) ?? 0) + 1);
+      }
+    }
     for (const m of t.matchAll(/\b(1[1-8]|2[0-5]|28|32|36|40)\s*-?\s*(?:ct|count|cuentas)\b|\baida\s*(1[1-8]|20)\b/gi)) {
       const n = Number(m[1] ?? m[2]);
       fabrics.add(n >= 28 ? n / 2 : n); // lino 28 sobre 2 hilos = 14
@@ -342,7 +352,9 @@ function guessHints(lines: Line[]): PatternHints {
       if (m) strands = Number(m[1]);
     }
   }
-  return { fabricCount: fabrics.size === 1 ? [...fabrics][0] : null, strands };
+  const best = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const [w, h] = best ? best.split('x').map(Number) : [0, 0];
+  return { fabricCount: fabrics.size === 1 ? [...fabrics][0] : null, strands, size: best ? { w, h } : null };
 }
 
 function guessDocBrand(lines: Line[]): string {

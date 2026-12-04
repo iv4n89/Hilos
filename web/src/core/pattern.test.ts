@@ -37,7 +37,7 @@ describe('leyenda de un patrón', () => {
     const r = findPatternColors([p], cat);
     const by = Object.fromEntries(r.colors.map((c) => [c.dmc.code, [c.stitches, c.skeins]]));
     expect(by).toEqual({ '310': [2345, 2], '3865': [50, 0.5], '321': [1500, 1], '517': [12, null] });
-    expect(r.hints).toEqual({ fabricCount: 16, strands: 2 });
+    expect(r.hints).toEqual({ fabricCount: 16, strands: 2, size: null });
   });
 
   it('el mismo color en dos tablas suma sus puntos', () => {
@@ -134,5 +134,14 @@ describe('leyenda de un patrón', () => {
     const many = page([[['14 ct 120x80 stitches', 50]], [['18 ct 120x80 stitches', 50]], [['DMC 310', 50]]]);
     expect(findPatternColors([one], cat).hints.fabricCount).toBe(16);
     expect(findPatternColors([many], cat).hints.fabricCount).toBeNull();
+  });
+
+  it('lee el tamaño del diseño en puntos', () => {
+    const a = page([[['Fabric: Aida - 286 x 500 Stitches - 80 colours', 50]], [['DMC 310', 50]]]);
+    const b = page([[['Stitch Count: 299w x 474h', 50]], [['Finished Size: 84.38 cm x 133.77 cm', 50]], [['DMC 310', 50]]]);
+    const c = page([[['14 ct 450x450 Stitches (81.6 x 81.6 cm)', 50]], [['16 ct 450x450 Stitches (71.4 x 71.4 cm)', 50]], [['DMC 310', 50]]]);
+    expect(findPatternColors([a], cat).hints.size).toEqual({ w: 286, h: 500 });
+    expect(findPatternColors([b], cat).hints.size).toEqual({ w: 299, h: 474 });
+    expect(findPatternColors([c], cat).hints.size).toEqual({ w: 450, h: 450 });
   });
 });

@@ -21,6 +21,8 @@ export interface ChartCount {
   conflicts: number;
   /** caracteres de la fuente de símbolos que no están en la leyenda */
   unknown: number;
+  /** ancho × alto de la cuadrícula en puntos (de la primera a la última celda bordada) */
+  size: { w: number; h: number } | null;
 }
 
 interface Cell {
@@ -111,7 +113,7 @@ export function countChart(pages: TextPiece[][], legend: LegendSymbol[]): ChartC
   });
   for (const [font, t] of tally) if (t.known / t.all >= 0.9) fonts.add(font);
 
-  const result: ChartCount = { byThread: new Map(), total: 0, pages: 0, pagesWithoutGrid: 0, conflicts: 0, unknown: 0 };
+  const result: ChartCount = { byThread: new Map(), total: 0, pages: 0, pagesWithoutGrid: 0, conflicts: 0, unknown: 0, size: null };
   const add = (c: { ch: string; font: string }, n = 1) => {
     const t = threadOf(c);
     if (!t) {
@@ -169,6 +171,14 @@ export function countChart(pages: TextPiece[][], legend: LegendSymbol[]): ChartC
       }
     }
     for (const c of grid.values()) add(c);
+    if (!result.pagesWithoutGrid) {
+      let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const k of grid.keys()) {
+        const [x, y] = k.split(',').map(Number);
+        [x0, x1, y0, y1] = [Math.min(x0, x), Math.max(x1, x), Math.min(y0, y), Math.max(y1, y)];
+      }
+      result.size = { w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    }
   }
   return result.total > 0 ? result : null;
 }

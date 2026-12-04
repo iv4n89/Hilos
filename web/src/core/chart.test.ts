@@ -66,6 +66,7 @@ describe('conteo de la cuadrícula', () => {
     expect(r.total).toBe(800);
     expect(r.conflicts).toBe(0);
     expect(r.pages).toBe(2);
+    expect(r.size).toEqual({ w: 40, h: 20 });
   });
 
   it('el mismo carácter en dos fuentes son dos colores', () => {

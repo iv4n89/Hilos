@@ -85,22 +85,26 @@ export const api = {
     const cat = catalog();
     const found = findPatternColors(text.pages, cat);
     // Si la leyenda no trae los puntos de todos los colores, se cuentan en la cuadrícula
+    // (y también para medir el diseño si el patrón no dice su tamaño)
     let chart: { total: number; pages: number; approximate: boolean } | null = null;
+    let size: { w: number; h: number; source: 'text' | 'chart' } | null = found.hints.size ? { ...found.hints.size, source: 'text' } : null;
     const missing = found.threads.filter((t) => t.stitches == null && t.skeins == null);
-    if (missing.length && text.complete) {
+    if ((missing.length || !size) && text.complete) {
       const count = countChart(text.pages, found.symbols);
-      if (count) {
+      if (count && missing.length) {
         for (const t of missing) {
           const n = count.byThread.get(`${t.brand}|${t.code}`);
           if (n) Object.assign(t, { stitches: n, counted: true });
         }
         chart = { total: count.total, pages: count.pages, approximate: count.pagesWithoutGrid > 0 || count.conflicts > 0 };
       }
+      if (!size && count?.size) size = { ...count.size, source: 'chart' };
     }
     return {
       colors: toDmcColors(found.threads, cat),
       hints: found.hints,
       chart,
+      size,
       pageCount: text.pageCount,
       readPages: text.readPages.length,
       noText: text.noText,

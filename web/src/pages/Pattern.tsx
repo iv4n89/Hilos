@@ -4,6 +4,7 @@ import { api, type PatternColor } from '../api';
 import { ColorSearch } from '../components/ColorSearch';
 import { Empty, ErrorText, MethodBadge, Swatch } from '../components/ui';
 import { shareText } from '../data/files';
+import { fabricFor } from '../core/fabric';
 import { DEFAULT_SKEIN_SETTINGS, neededSkeins, stitchesPerSkein, type SkeinSettings } from '../core/skeins';
 import { useInventoryMutations } from '../hooks';
 
@@ -17,6 +18,10 @@ interface Saved {
   manual?: Record<string, number>;
   /** resumen del conteo de la cuadrícula, si se hizo */
   chart?: { total: number; pages: number; approximate: boolean } | null;
+  /** tamaño del diseño en puntos: del texto del patrón, medido en la cuadrícula o escrito a mano */
+  size?: { w: number; h: number; source: 'text' | 'chart' | 'manual' } | null;
+  /** margen de tela por lado, en cm */
+  frameMargin?: number;
 }
 
 const FABRICS = [
@@ -25,7 +30,10 @@ const FABRICS = [
   { label: 'Aida 16 · lino 32 (sobre 2)', count: 16 },
   { label: 'Aida 18 · lino 36 (sobre 2)', count: 18 },
   { label: 'Aida 20 · lino 40 (sobre 2)', count: 20 },
+  { label: 'Aida 22', count: 22 },
+  { label: 'Aida 25 · lino 50 (sobre 2)', count: 25 },
 ];
+const FRAME_MARGINS = [3, 5, 7.5, 10];
 const MARGINS = [0, 0.1, 0.2, 0.3, 0.5];
 
 interface Row {
@@ -87,6 +95,7 @@ export function PatternPage() {
         excluded: [],
         manual: {},
         chart: result.chart,
+        size: result.size,
         settings: {
           ...DEFAULT_SKEIN_SETTINGS,
           fabricCount: result.hints.fabricCount ?? DEFAULT_SKEIN_SETTINGS.fabricCount,
@@ -246,19 +255,11 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
         <p className="mt-2 text-xs text-muted">Revisa la lista: si algo no es del patrón, quítalo; si falta un color, añádelo abajo.</p>
       </section>
 
+      <FabricCard pattern={pattern} settings={settings} onChange={onChange} setSettings={setSettings} />
+
       <section className="rounded-2xl border border-line bg-card p-4">
-        <h2 className="font-display text-lg">Cálculo de madejas</h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <label className="block">
-            <span className="mb-1 block text-sm text-muted">Tela</span>
-            <select className="field" value={settings.fabricCount} onChange={(e) => setSettings({ fabricCount: Number(e.target.value) })}>
-              {FABRICS.map((f) => (
-                <option key={f.count} value={f.count}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          </label>
+        <h2 className="font-display text-lg">Madejas</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="block">
             <span className="mb-1 block text-sm text-muted">Hebras</span>
             <select className="field" value={settings.strands} onChange={(e) => setSettings({ strands: Number(e.target.value) })}>
@@ -281,7 +282,7 @@ function PatternResult({ pattern, onChange }: { pattern: Saved; onChange: (p: Sa
           </label>
         </div>
         <p className="mt-2 text-xs text-muted">
-          Una madeja da para unos {fmt(Math.round(stitchesPerSkein(settings) / 50) * 50)} puntos de cruz con estos ajustes. Es una estimación: si la leyenda indica
+          Con la tela elegida arriba, una madeja da para unos {fmt(Math.round(stitchesPerSkein(settings) / 50) * 50)} puntos de cruz. Es una estimación: si la leyenda indica
           las madejas, se usan esas. Cuenta tus madejas como enteras.
         </p>
       </section>
@@ -455,6 +456,122 @@ function ColorRow({
         {missing === 0 && <span className="font-medium text-green-700">· suficiente ✓</span>}
       </div>
     </li>
+  );
+}
+
+function FabricCard({
+  pattern,
+  settings,
+  onChange,
+  setSettings,
+}: {
+  pattern: Saved;
+  settings: SkeinSettings;
+  onChange: (p: Saved) => void;
+  setSettings: (patch: Partial<SkeinSettings>) => void;
+}) {
+  const size = pattern.size ?? null;
+  const margin = pattern.frameMargin ?? 7.5;
+  const setSize = (w: number, h: number) => onChange({ ...pattern, size: w > 0 || h > 0 ? { w, h, source: 'manual' } : null });
+  const r = size && size.w > 0 && size.h > 0 ? fabricFor({ w: size.w, h: size.h, fabricCount: settings.fabricCount, marginCm: margin }) : null;
+  const cm = (n: number) => String(n).replace('.', ',');
+  const fabricName = FABRICS.find((f) => f.count === settings.fabricCount)?.label.split(' · ')[0] ?? `${settings.fabricCount} ct`;
+  const fits = r?.byWidth.filter((b) => b.length != null) ?? [];
+
+  return (
+    <section className="rounded-2xl border border-line bg-card p-4">
+      <h2 className="font-display text-lg">Tela</h2>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <label className="block">
+          <span className="mb-1 block text-sm text-muted">Tipo de tela</span>
+          <select className="field" value={settings.fabricCount} onChange={(e) => setSettings({ fabricCount: Number(e.target.value) })}>
+            {FABRICS.map((f) => (
+              <option key={f.count} value={f.count}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div>
+          <span className="mb-1 block text-sm text-muted">Diseño (puntos de ancho × alto)</span>
+          <div className="flex items-center gap-2">
+            <SizeInput label="Ancho en puntos" value={size?.w} onCommit={(w) => setSize(w, size?.h ?? 0)} />
+            <span className="text-muted">×</span>
+            <SizeInput label="Alto en puntos" value={size?.h} onCommit={(h) => setSize(size?.w ?? 0, h)} />
+          </div>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-sm text-muted">Margen por cada lado</span>
+          <select className="field" value={margin} onChange={(e) => onChange({ ...pattern, frameMargin: Number(e.target.value) })}>
+            {FRAME_MARGINS.map((m) => (
+              <option key={m} value={m}>
+                {cm(m)} cm{m === 7.5 ? ' (para enmarcar)' : m === 3 ? ' (justo)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {r && size ? (
+        <div className="mt-4 space-y-2">
+          <p>
+            El bordado mide{' '}
+            <strong>
+              {cm(r.designCm.w)} × {cm(r.designCm.h)} cm
+            </strong>{' '}
+            <span className="text-sm text-muted">
+              ({cm(r.designIn.w)} × {cm(r.designIn.h)} in) en {fabricName}
+            </span>
+          </p>
+          <p>
+            Necesitas un trozo de al menos{' '}
+            <strong className="text-accent">
+              {r.pieceCm.w} × {r.pieceCm.h} cm
+            </strong>
+            .
+          </p>
+          <p className="text-sm text-muted">
+            {fits.length
+              ? new Set(fits.map((b) => b.length)).size === 1 && fits.length === r.byWidth.length
+                ? `Si la compras por metro, pide ${fits[0].length} cm de largo (vale cualquier ancho habitual, de 110 a 150 cm).`
+                : `Si la compras por metro: ${fits.map((b) => `${b.length} cm de largo en ancho ${b.width}`).join(' · ')}${fits.length < r.byWidth.length ? ` (no cabe en ancho ${r.byWidth.filter((b) => b.length == null).map((b) => b.width).join(' ni ')})` : ''}.`
+              : 'Es más grande que los anchos habituales de tela por metro (110–150 cm): pregunta en la tienda por piezas especiales.'}
+          </p>
+          <p className="text-xs text-muted">
+            {size.source === 'text'
+              ? 'Tamaño sacado del patrón.'
+              : size.source === 'chart'
+                ? 'El patrón no dice su tamaño: lo he medido en la cuadrícula (de la primera a la última fila y columna bordadas).'
+                : 'Tamaño escrito a mano.'}{' '}
+            Pide la tela un poco más grande si te gusta enmarcar con mucho paspartú.
+          </p>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted">Escribe el ancho y el alto del diseño en puntos (suele venir en la portada del patrón) para calcular la tela.</p>
+      )}
+    </section>
+  );
+}
+
+/** Número que se guarda al salir del campo (para no recalcular a cada tecla). */
+function SizeInput({ label, value, onCommit }: { label: string; value?: number; onCommit: (n: number) => void }) {
+  const [draft, setDraft] = useState(value ? String(value) : '');
+  useEffect(() => setDraft(value ? String(value) : ''), [value]);
+  const commit = () => {
+    const n = Math.trunc(Number(draft));
+    if (n !== (value ?? 0)) onCommit(n > 0 && n < 5000 ? n : 0);
+  };
+  return (
+    <input
+      className="field w-full min-w-0 text-center tabular-nums"
+      inputMode="numeric"
+      aria-label={label}
+      placeholder="—"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value.replace(/\D/g, ''))}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+    />
   );
 }
 

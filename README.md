@@ -15,7 +15,8 @@ referencia original (marca + número).
   de lo que tienes que comprar (con lista para compartir). Si la leyenda trae los puntos (o las madejas) de cada color,
   calcula cuántas madejas te faltan según la tela, las hebras y un margen. Si no los trae, **cuenta los símbolos de la
   cuadrícula** (patrones con símbolos de texto, como los «compatibles con Pattern Keeper»), sin contar dos veces las filas
-  que se repiten entre páginas. También puedes escribir los puntos a mano. Necesita un PDF con texto; los escaneos no se
+  que se repiten entre páginas. También puedes escribir los puntos a mano. Además calcula la **tela**: cuánto mide el
+  bordado y qué trozo comprar (con margen para enmarcar) según el tamaño del diseño, que lee del patrón o mide en la cuadrícula. Necesita un PDF con texto; los escaneos no se
   pueden leer.
 - **Otras marcas**: si la marca no está en el catálogo (Sullivans, Venus…), indicas su color y se asigna el DMC más parecido.
 - **Copias**: exporta una copia (.json) o un CSV con el menú Compartir de Android (Drive, Archivos, correo…) y restáurala cuando quieras.
