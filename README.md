@@ -54,7 +54,8 @@ npm run build:android && npx cap open android   # requiere Android Studio
 ## APK
 
 El workflow **Android APK** compila el APK en cada push a `main` que toque `web/` o `data/` (o a mano desde *Actions*).
-Descárgalo de los artefactos de la ejecución. Con un tag `v1.2.0` además se publica como Release.
+Con los secrets de firma puestos, cada build de `main` se publica como Release, y el último APK está siempre en
+**https://github.com/iv4n89/Hilos/releases/latest/download/hilos.apk**. Sin firma, solo queda en los artefactos.
 
 **Firma**: sin secrets, el APK es *debug* y cada build lleva otra firma (para actualizar hay que desinstalar,
 y desinstalar borra los datos: exporta antes una copia). Para firmar siempre igual, crea un keystore y añade los
